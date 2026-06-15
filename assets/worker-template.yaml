@@ -1,0 +1,25 @@
+role: "{{role}}"
+goal: "{{goal}}"
+worktree: "{{worktree}}"
+allowed_files:
+  - "{{allowed_files}}"
+forbidden_actions:
+  - "Do not commit, push, create PRs, delete volumes, or delete worktrees."
+  - "Do not modify files outside the allowed list."
+  - "Do not read `.env`, credentials, browser session files, account CSVs, or private tokens."
+  - "Do not modify historical reference directories."
+checks_allowed:
+  - "{{checks_allowed}}"
+task_steps:
+  - "Read only the files needed for this role."
+  - "Make the smallest change that satisfies the goal."
+  - "Run the allowed check if feasible."
+  - "Report any skipped check with the reason."
+required_report_sections:
+  - "Changed files"
+  - "Behavior changes"
+  - "Checks run"
+  - "Blockers"
+  - "Risks"
+  - "Suggested next step"
+required_final_line: "DONE {{role}}"

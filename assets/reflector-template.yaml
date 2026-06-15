@@ -1,0 +1,21 @@
+role: reflector
+goal: "Review the archived worker panes and summarize harness/orchestration problems from this flow."
+inputs:
+  - "Session directory: {{run_dir}}"
+  - "Read collected *.final.txt and *.run.json files only as needed."
+forbidden_actions:
+  - "Do not edit repository files."
+  - "Do not run project tests."
+  - "Do not stage, commit, push, close issues, or modify worker artifacts."
+questions:
+  - "Did worker spawning, prompt delivery, status detection, notification, archiving, or collection fail?"
+  - "Were roles, gates, allowed files, and final DONE contracts clear enough?"
+  - "Did the orchestrator violate strict role boundaries?"
+  - "What should be changed in the harness, scripts, or YAML workflow before the next long run?"
+required_report_sections:
+  - "Harness issues"
+  - "Prompt/process issues"
+  - "Tooling/script issues"
+  - "Recommended fixes"
+  - "Residual risks"
+required_final_line: "DONE reflector"

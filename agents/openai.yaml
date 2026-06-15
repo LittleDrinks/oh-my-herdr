@@ -1,0 +1,4 @@
+interface:
+  display_name: "Herdr Orchestrator"
+  short_description: "Lightweight visible worker orchestration"
+  default_prompt: "Use $herdr-orchestrator to coordinate work through herdr workers without editing code directly."

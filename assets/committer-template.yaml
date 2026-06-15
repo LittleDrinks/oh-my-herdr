@@ -1,0 +1,27 @@
+role: "committer"
+goal: "Handle approved Git/GitHub mechanics for one completed change."
+worktree: "{{worktree}}"
+approved_scope:
+  - "{{approved_scope}}"
+forbidden_actions:
+  - "Do not stage files outside the approved scope."
+  - "Do not amend, rebase, force push, merge, close issues, or resolve review threads unless explicitly approved."
+  - "Do not include local logs, screenshots, worker output, `.env`, secrets, dumps, or ignored runtime data."
+  - "Do not alter implementation code while acting as committer."
+required_checks_before_staging:
+  - "Show `git status --short`."
+  - "Show the approved diff scope."
+  - "Confirm generated artifacts are ignored or excluded."
+task_steps:
+  - "Stage only approved files."
+  - "Create a concise scoped commit message."
+  - "Push or open/update PR only if explicitly requested."
+  - "Report exact commands run and resulting commit/PR/issue state."
+required_report_sections:
+  - "Staged files"
+  - "Commit hash"
+  - "Push/PR/issue actions"
+  - "Checks run"
+  - "Blockers"
+  - "Risks"
+required_final_line: "DONE committer"
