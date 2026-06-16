@@ -39,11 +39,14 @@ state machine. Keep project-specific commands in worker prompts so this skill re
 
 Use `scripts/spawn_worker.py` instead of manually alternating right and down splits. The script:
 
-- Splits the first worker to the right of the orchestrator pane.
-- Splits later workers downward from the right-side worker stack.
+- Splits the first worker to the right of the orchestrator pane with `--right-ratio` (default `0.62`) so the orchestrator remains readable.
+- Splits later workers downward inside the right-side worker stack with `--stack-ratio` (default `0.50`).
+- Uses `--stack-target last` by default, which appends each new worker at the bottom of the right column instead of repeatedly squeezing the orchestrator pane. Use `--stack-target anchor` only when you intentionally want to split the first right-column worker.
 - Stores only ephemeral layout state in `/tmp/herdr-orchestrator`.
 - Leaves focus on the orchestrator pane when herdr supports `--no-focus`.
-- Starts an interactive `codex` process, waits briefly, then sends the prompt into the worker UI.
+- Starts `codex` with the rendered prompt as the initial `PROMPT` argument by default. This avoids TUI submission races where injected text can remain unsubmitted or escape into the shell.
+- Keeps `--inject-prompt` as a diagnostic/manual mode that starts the worker first, waits briefly, sends the prompt into the worker UI, then optionally submits it.
+- In diagnostic injection mode only, submits the prompt with `C-m` by default. Override with `--submit-keys "Enter"` or `HERDR_WORKER_SUBMIT_KEYS="Enter"` only when testing prompt-delivery behavior.
 - Defaults Codex workers to auto/on-request approvals and `medium` reasoning effort. Use `--thinking xhigh` for researcher/planner workers.
 
 Typical use:
@@ -59,7 +62,54 @@ Typical use:
   --var checks_allowed="docker compose run --rm app python -m py_compile backend/database.py backend/test_submit_flow.py"
 ```
 
-For custom one-off prompts, pass `--prompt-file` or `--prompt`.
+For custom one-off prompts, pass `--prompt-file` or `--prompt`; these are still delivered as Codex's
+initial prompt argument by default. For prompt-delivery diagnostics, pass `--inject-prompt`, optionally
+with `--no-submit` to leave the prompt staged in the worker UI. Use
+`--print-layout-state --orchestrator-pane <pane-id>` to inspect the saved right-column layout state
+without spawning another worker.
+
+### Worker Startup Check
+
+Use `--wait-started <seconds>` when you want the launch JSON to include a startup snapshot from Herdr
+after `pane run`. A reliable positive startup signal is: the pane exists, `agent` is detected, an
+`agent_session` is present, and `agent_status` is a known lifecycle state such as `working`. Treat a pane
+with `agent_status: unknown` plus CLI error text in recent output as a launch failure or unsupported
+command shape, even if the pane exists.
+
+### Kimi Direct Commands
+
+For non-interactive Kimi workers, use direct command mode with `kimi -p` or `kimi --prompt` alone and let
+`spawn_worker.py` append the rendered worker prompt:
+
+```bash
+scripts/spawn_worker.py --name kimi-check --command "kimi -p" --prompt "Inspect this issue."
+```
+
+Do not combine Kimi prompt mode with interactive approval flags. These are invalid and are rejected before
+the harness splits or starts a pane:
+
+```bash
+scripts/spawn_worker.py --name bad --command "kimi -y -p" --prompt "Inspect this issue."
+scripts/spawn_worker.py --name bad --command "kimi --auto -p" --prompt "Inspect this issue."
+```
+
+Kimi documents `-p`/`--prompt` as non-interactive prompt mode, and it cannot be combined with `--auto`,
+`--yolo`, `-y`, `--yes`, `--auto-approve`, or `--plan`. For the normal harness Kimi flow, start Kimi
+interactively in auto permission mode and opt into prompt injection explicitly:
+
+```bash
+scripts/spawn_worker.py --name kimi-tui --command "kimi --auto" --inject-prompt --prompt "Inspect this issue."
+```
+
+Use `kimi --yolo` with `--inject-prompt` only when full automatic approval is intended.
+
+### Codex Trust Prompts
+
+When launching workers for this harness repository, keep the worker `cwd` in an already trusted project
+directory and pass the harness path as an additional writable root/config. Do not launch Codex workers with
+`-C /home/q2635/wsl-workspace/herdr-orchestrator` from automation unless the user explicitly approves
+trusting that directory; otherwise the worker can block on Codex's directory trust prompt before doing any
+work.
 
 ## Prompt Contract
 
@@ -78,8 +128,9 @@ hard-coding reflector questions in scripts.
 
 ## Completion Monitoring
 
-Use `scripts/watch_workers.py` to detect worker state changes. It polls `herdr pane list`, tracks panes whose
-agent status changes from `working` to anything else, and sends a short reminder into the orchestrator pane.
+Use `scripts/watch_workers.py` to detect worker state changes. Start the watcher, then stop manually polling
+worker panes from the main agent. Watcher polling and `herdr wait` calls run in an external process, so they
+do not burn model tokens while workers are still busy.
 
 ```bash
 .codex/skills/herdr-orchestrator/scripts/watch_workers.py \
@@ -87,8 +138,50 @@ agent status changes from `working` to anything else, and sends a short reminder
   --once
 ```
 
-Use `--once` for a single notification cycle. Omit `--once` to keep watching until interrupted.
-Pass `--archive-session <name>` to automatically collect worker pane output when a worker leaves `working`.
+When worker pane ids are known from `spawn_worker.py` output, prefer Herdr's wait primitive:
+
+```bash
+.codex/skills/herdr-orchestrator/scripts/watch_workers.py \
+  --orchestrator-pane w123-1 \
+  --pane w123-2 \
+  --pane w123-3 \
+  --use-herdr-wait \
+  --once
+```
+
+Without explicit `--pane` values, the watcher discovers workers by polling `herdr pane list`, tracks panes whose
+agent status changes from `working` to anything else, and notifies once per transition. Use `--once` for a single
+notification cycle. Omit `--once` to keep watching until interrupted. Pass `--archive-session <name>` to
+automatically collect worker pane output when a worker leaves `working`.
+
+The default `--notify-mode pane` sends one short line into the orchestrator pane. That is the best default when
+the main agent must resume promptly. Use `--notify-mode stdout` for shell-level supervision, or `--notify-mode none`
+when archival output is sufficient and no pane wake-up is desired.
+
+### Long-Running Goal Keepalive
+
+For managed long-running goals, prefer blocking the orchestrator pane with an external watcher process instead
+of making the main agent manually poll. The standard keepalive is `watch_workers.py --use-herdr-wait --pane ...`
+for known worker panes; it waits outside the model loop, archives output if requested, and wakes the main pane
+only on a state transition. If there is no worker pane to watch, use a single long `sleep` as a fallback keepalive
+rather than repeated short sleeps or manual status checks.
+
+Preferred pattern after spawning workers:
+
+```bash
+scripts/watch_workers.py \
+  --orchestrator-pane <main-pane-id> \
+  --pane <worker-pane-id> \
+  --use-herdr-wait \
+  --once \
+  --archive-session <session-name>
+```
+
+Fallback pattern when the goal only needs to keep the main process alive and no Herdr worker is available:
+
+```bash
+sleep 1800
+```
 
 ## Collection
 

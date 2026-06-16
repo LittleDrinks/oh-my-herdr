@@ -54,6 +54,28 @@ scripts/spawn_worker.py \
   --thinking medium
 ```
 
+## Kimi Direct Commands
+
+For non-interactive Kimi workers, use `--command "kimi -p"` or `--command "kimi --prompt"` and let
+`spawn_worker.py` append the rendered prompt. Do not combine Kimi prompt mode with `--auto`, `--yolo`,
+`-y`, `--yes`, `--auto-approve`, or `--plan`; the harness rejects those combinations before creating a
+pane. For the normal harness Kimi flow, use interactive `kimi --auto` with `--inject-prompt` so Kimi
+starts first in auto permission mode and receives the prompt afterward. Use `kimi --yolo` with
+`--inject-prompt` only when full automatic approval is intended.
+
+## Startup Detection
+
+Pass `--wait-started <seconds>` to `scripts/spawn_worker.py` to include a Herdr startup snapshot in the
+launch JSON. Consider the worker started when the pane exists, `agent` is detected, `agent_session` is
+populated, and `agent_status` is known, usually `working`. If the pane exists but `agent_status` remains
+`unknown` and recent output shows a CLI error, treat the launch as failed.
+
+## Codex Trust Prompt Workaround
+
+For harness repo workers, keep the worker cwd in an already trusted project and pass the harness repo as
+an additional writable root/config. Avoid `-C /home/q2635/wsl-workspace/herdr-orchestrator` in automated
+Codex worker commands unless the user explicitly approves trusting that directory.
+
 ## Workflow
 
 1. Load `references/plan-execute-verify.yaml`.
@@ -62,3 +84,17 @@ scripts/spawn_worker.py \
 4. Archive pane output under `agent-runs/<session>/`.
 5. Spawn a reflector worker at flow close to identify harness problems.
 6. Use a committer worker only after explicit human approval.
+
+## Worker Watching
+
+Use `scripts/watch_workers.py` instead of asking the main agent to repeatedly inspect panes. The watcher is an
+external process, so its polling or `herdr wait` calls do not spend model tokens while workers are busy.
+
+When worker pane ids are known from `spawn_worker.py`, prefer:
+
+```bash
+scripts/watch_workers.py --orchestrator-pane w123-1 --pane w123-2 --use-herdr-wait --once
+```
+
+The default `--notify-mode pane` injects one short line into the orchestrator pane when a worker leaves
+`working`. Use `--notify-mode stdout` for terminal supervision or `--notify-mode none` for archive-only runs.
