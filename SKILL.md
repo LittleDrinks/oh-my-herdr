@@ -33,10 +33,10 @@ state machine. Keep project-specific commands in worker prompts so this skill re
    current worker is busy, and spawn any independent research, verification, harness, data, or planning work first.
 6. Start one `scripts/watch_workers.py` process over all known worker panes and stop manually polling workers.
    Prefer a long blocking wait over repeated short waits; the watcher is the token-saving mechanism.
-6. Collect worker outputs with `scripts/collect_worker.py` when useful for auditability.
-7. At flow close, run `scripts/reflect_flow.py` to spawn a reflector worker over archived pane output.
-8. Reconcile disagreements, request follow-up workers when needed, and report decision-ready status to the user.
-9. Only after explicit approval, delegate Git/GitHub mechanics to a committer worker using `assets/committer-template.yaml`.
+7. Collect worker outputs with `scripts/collect_worker.py` when useful for auditability.
+8. At flow close, run `scripts/reflect_flow.py` to spawn a reflector worker over archived pane output.
+9. Reconcile disagreements, request follow-up workers when needed, and report decision-ready status to the user.
+10. Only after explicit approval, delegate Git/GitHub mechanics to a committer worker using `assets/committer-template.yaml`.
 
 ## Worker Layout
 
