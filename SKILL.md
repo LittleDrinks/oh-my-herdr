@@ -29,7 +29,10 @@ state machine. Keep project-specific commands in worker prompts so this skill re
 2. Read the request, repo instructions, issue context, and current git state.
 3. Decide the smallest independent worker tasks: research, implementation, verification, review, or commit flow.
 4. For independent tasks, spawn every worker first with `scripts/spawn_worker.py`; do not wait after each spawn.
-5. Start one `scripts/watch_workers.py` process over all known worker panes and stop manually polling workers.
+5. Before starting any wait, run a parallel-opportunity check: ask what useful worker could run while the
+   current worker is busy, and spawn any independent research, verification, harness, data, or planning work first.
+6. Start one `scripts/watch_workers.py` process over all known worker panes and stop manually polling workers.
+   Prefer a long blocking wait over repeated short waits; the watcher is the token-saving mechanism.
 6. Collect worker outputs with `scripts/collect_worker.py` when useful for auditability.
 7. At flow close, run `scripts/reflect_flow.py` to spawn a reflector worker over archived pane output.
 8. Reconcile disagreements, request follow-up workers when needed, and report decision-ready status to the user.
