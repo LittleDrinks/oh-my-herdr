@@ -28,8 +28,8 @@ state machine. Keep project-specific commands in worker prompts so this skill re
 1. Load `references/plan-execute-verify.yaml` for phase order, role boundaries, gates, and stop conditions.
 2. Read the request, repo instructions, issue context, and current git state.
 3. Decide the smallest independent worker tasks: research, implementation, verification, review, or commit flow.
-4. Start workers with `scripts/spawn_worker.py`; keep the orchestrator pane as the stable upper-left pane.
-5. Start `scripts/watch_workers.py` when waiting on long-running workers and ask it to notify the orchestrator pane.
+4. For independent tasks, spawn every worker first with `scripts/spawn_worker.py`; do not wait after each spawn.
+5. Start one `scripts/watch_workers.py` process over all known worker panes and stop manually polling workers.
 6. Collect worker outputs with `scripts/collect_worker.py` when useful for auditability.
 7. At flow close, run `scripts/reflect_flow.py` to spawn a reflector worker over archived pane output.
 8. Reconcile disagreements, request follow-up workers when needed, and report decision-ready status to the user.
@@ -48,6 +48,7 @@ Use `scripts/spawn_worker.py` instead of manually alternating right and down spl
 - Keeps `--inject-prompt` as a diagnostic/manual mode that starts the worker first, waits briefly, sends the prompt into the worker UI, then optionally submits it.
 - In diagnostic injection mode only, submits the prompt with `C-m` by default. Override with `--submit-keys "Enter"` or `HERDR_WORKER_SUBMIT_KEYS="Enter"` only when testing prompt-delivery behavior.
 - Defaults Codex workers to auto/on-request approvals and `medium` reasoning effort. Use `--thinking xhigh` for researcher/planner workers.
+- Can append each launched pane to a JSONL file with `--pane-file`, which makes multi-worker watch commands less error-prone.
 
 Typical use:
 
@@ -67,6 +68,33 @@ initial prompt argument by default. For prompt-delivery diagnostics, pass `--inj
 with `--no-submit` to leave the prompt staged in the worker UI. Use
 `--print-layout-state --orchestrator-pane <pane-id>` to inspect the saved right-column layout state
 without spawning another worker.
+
+### Parallel Dispatch Recipe
+
+When tasks are independent, dispatch them as a batch and then wait once:
+
+```bash
+PANES=/tmp/herdr-orchestrator/<session>.panes.jsonl
+
+scripts/spawn_worker.py --orchestrator-pane <main-pane-id> --pane-file "$PANES" \
+  --name worker-a --template assets/worker-template.yaml ...
+scripts/spawn_worker.py --orchestrator-pane <main-pane-id> --pane-file "$PANES" \
+  --name worker-b --template assets/worker-template.yaml ...
+scripts/spawn_worker.py --orchestrator-pane <main-pane-id> --pane-file "$PANES" \
+  --name worker-c --template assets/worker-template.yaml ...
+
+scripts/watch_workers.py \
+  --orchestrator-pane <main-pane-id> \
+  --pane-file "$PANES" \
+  --use-herdr-wait \
+  --archive-session <session> \
+  --once
+```
+
+If more than one worker can run without depending on another worker's output, do not run a watcher between
+spawns. The only serial step should be the short pane creation itself. For follow-up work, collect the finished
+worker, decide the next narrow task, spawn any newly independent follow-up workers, and return to one watcher
+over the current pane set.
 
 ### Worker Startup Check
 
@@ -102,6 +130,11 @@ scripts/spawn_worker.py --name kimi-tui --command "kimi --auto" --inject-prompt 
 ```
 
 Use `kimi --yolo` with `--inject-prompt` only when full automatic approval is intended.
+
+Because Kimi TUI prompt injection depends on startup timing and key handling, use `--wait-started` when
+parallel Kimi launch reliability matters, and treat `agent_status: unknown` or visible CLI errors as a failed
+launch. Prefer direct `kimi -p` for read-only/research workers. Use interactive `kimi --auto --inject-prompt`
+only when the worker needs the TUI approval mode, and keep those launches narrow enough to retry individually.
 
 ### Codex Trust Prompts
 
@@ -146,6 +179,17 @@ When worker pane ids are known from `spawn_worker.py` output, prefer Herdr's wai
   --pane w123-2 \
   --pane w123-3 \
   --use-herdr-wait \
+  --once
+```
+
+For batch launches, write pane ids during spawn and consume them in one watcher:
+
+```bash
+.codex/skills/herdr-orchestrator/scripts/watch_workers.py \
+  --orchestrator-pane w123-1 \
+  --pane-file /tmp/herdr-orchestrator/issue-114.panes.jsonl \
+  --use-herdr-wait \
+  --archive-session issue-114 \
   --once
 ```
 
@@ -202,6 +246,12 @@ The collector writes under `agent-runs/<session>/`:
 - `<prefix>.run.json`: pane metadata and artifact paths
 
 Review the captured output and the current diff yourself before trusting a worker result.
+
+Collect by the exact `pane_id` reported by `spawn_worker.py`, the watcher notification, or the pane JSONL
+file. Do not collect by visual position or pane number after closing another worker: terminal multiplexers can
+renumber or relayout panes after close. If you need to close finished workers in parallel runs, collect one
+exact pane id, close it, then re-read the next exact pane id from the watcher output or pane file before the
+next collection command.
 
 ## Reflection
 

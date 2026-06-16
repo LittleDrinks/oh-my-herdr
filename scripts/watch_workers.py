@@ -29,6 +29,22 @@ def panes() -> list[dict]:
     return run_json(["herdr", "pane", "list"])["result"]["panes"]
 
 
+def panes_from_file(path: str) -> list[str]:
+    pane_ids: list[str] = []
+    for line_number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Invalid JSON in pane file {path}:{line_number}: {exc}") from exc
+        pane_id = record.get("pane_id")
+        if not isinstance(pane_id, str) or not pane_id:
+            raise RuntimeError(f"Missing pane_id in pane file {path}:{line_number}")
+        pane_ids.append(pane_id)
+    return pane_ids
+
+
 def focused_pane_id() -> str:
     for pane in panes():
         if pane.get("focused"):
@@ -164,6 +180,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--orchestrator-pane", help="Pane id to notify. Defaults to focused pane.")
     parser.add_argument("--pane", action="append", default=[], help="Worker pane id to watch. Repeatable. If omitted, all non-orchestrator panes are discovered by polling.")
+    parser.add_argument("--pane-file", help="JSONL file written by spawn_worker.py --pane-file. Adds each recorded pane_id to the watch set.")
     parser.add_argument("--interval", type=float, default=5.0, help="Polling interval in seconds.")
     parser.add_argument("--use-herdr-wait", action="store_true", help="For explicit --pane values, block on `herdr wait agent-status` instead of polling pane list.")
     parser.add_argument("--notify-mode", choices=("pane", "stdout", "none"), default="pane", help="Notification target. Default: pane.")
@@ -176,6 +193,9 @@ def main() -> int:
         raise RuntimeError("HERDR_ENV is not 1; run this from inside herdr.")
 
     orchestrator = args.orchestrator_pane or focused_pane_id()
+    if args.pane_file:
+        args.pane.extend(panes_from_file(args.pane_file))
+        args.pane = list(dict.fromkeys(args.pane))
 
     if args.use_herdr_wait and not args.pane:
         parser.error("--use-herdr-wait requires at least one --pane")

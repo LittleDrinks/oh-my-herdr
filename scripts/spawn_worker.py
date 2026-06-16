@@ -191,6 +191,19 @@ def save_layout(orchestrator: str, layout: dict) -> None:
     state_path(orchestrator).write_text(json.dumps(layout, indent=2) + "\n")
 
 
+def append_pane_file(path: str, result: dict) -> None:
+    record = {
+        "worker": result["worker"],
+        "pane_id": result["pane_id"],
+        "orchestrator_pane": result["orchestrator_pane"],
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+    pane_file = Path(path)
+    pane_file.parent.mkdir(parents=True, exist_ok=True)
+    with pane_file.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
 def read_prompt(args: argparse.Namespace) -> str:
     if args.template:
         variables = parse_vars(args.var)
@@ -258,6 +271,7 @@ def main() -> int:
     parser.add_argument("--wait-started", type=float, default=0.0, help="Poll the worker pane for up to N seconds after launch and include a startup snapshot in the output JSON.")
     parser.add_argument("--startup-interval", type=float, default=0.5, help="Polling interval for --wait-started. Default: 0.5.")
     parser.add_argument("--startup-lines", type=int, default=80, help="Recent unwrapped output lines to include with --wait-started. Default: 80.")
+    parser.add_argument("--pane-file", help="Append launched pane metadata as JSONL. Useful for spawning several workers, then watching all panes together.")
     args = parser.parse_args()
 
     if os.environ.get("HERDR_ENV") != "1":
@@ -310,6 +324,8 @@ def main() -> int:
     }
     if args.wait_started > 0:
         result["startup"] = startup_snapshot(worker, args.wait_started, args.startup_interval, args.startup_lines)
+    if args.pane_file:
+        append_pane_file(args.pane_file, result)
 
     print(json.dumps(result, indent=2))
     return 0
