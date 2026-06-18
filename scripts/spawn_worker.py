@@ -12,6 +12,7 @@ import sys
 import time
 from pathlib import Path
 
+from herdr_cli import pane_list
 from render_prompt import parse_vars, render_template
 
 import yaml
@@ -23,6 +24,7 @@ DEFAULT_RIGHT_RATIO = 0.62
 DEFAULT_STACK_RATIO = 0.50
 KIMI_PROMPT_FLAGS = {"-p", "--prompt"}
 KIMI_PROMPT_INCOMPATIBLE_FLAGS = {"--auto", "--yolo", "-y", "--yes", "--auto-approve", "--plan"}
+READ_ONLY_ROLE_WORDS = ("research", "review", "verifier", "verify", "reflect")
 
 
 def run_json(args: list[str]) -> dict:
@@ -36,10 +38,6 @@ def run(args: list[str]) -> subprocess.CompletedProcess[str]:
 
 def run_text(args: list[str]) -> str:
     return run(args).stdout
-
-
-def pane_list() -> list[dict]:
-    return run_json(["herdr", "pane", "list"])["result"]["panes"]
 
 
 def pane_by_id(pane_id: str) -> dict | None:
@@ -183,7 +181,14 @@ def load_layout(orchestrator: str) -> dict:
         workers.insert(0, anchor)
     if last_worker not in workers:
         workers.append(last_worker)
-    return {"right_column_anchor": anchor, "last_worker": last_worker, "workers": workers}
+    layout = {"right_column_anchor": anchor, "last_worker": last_worker, "workers": workers}
+    if isinstance(data.get("stack_target"), str):
+        layout["stack_target"] = data["stack_target"]
+    if isinstance(data.get("stack_layout"), str):
+        layout["stack_layout"] = data["stack_layout"]
+    if isinstance(data.get("equal_stack_total"), int):
+        layout["equal_stack_total"] = data["equal_stack_total"]
+    return layout
 
 
 def save_layout(orchestrator: str, layout: dict) -> None:
@@ -196,6 +201,11 @@ def append_pane_file(path: str, result: dict) -> None:
         "worker": result["worker"],
         "pane_id": result["pane_id"],
         "orchestrator_pane": result["orchestrator_pane"],
+        "cwd": result["cwd"],
+        "sandbox": result["sandbox"],
+        "approval": result["approval"],
+        "prompt_delivery": result["prompt_delivery"],
+        "expected_done_line": result["expected_done_line"],
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
     pane_file = Path(path)
@@ -218,6 +228,44 @@ def read_prompt(args: argparse.Namespace) -> str:
     if not sys.stdin.isatty():
         return sys.stdin.read()
     raise RuntimeError("Provide --prompt, --prompt-file, or stdin.")
+
+
+def vars_dict(args: argparse.Namespace) -> dict[str, str]:
+    return parse_vars(args.var)
+
+
+def infer_role(args: argparse.Namespace, variables: dict[str, str]) -> str:
+    role = variables.get("role")
+    if role:
+        return role
+    if args.name:
+        return args.name
+    return ""
+
+
+def infer_expected_done_line(args: argparse.Namespace, variables: dict[str, str]) -> str | None:
+    if args.expected_done_line:
+        return args.expected_done_line
+    role = variables.get("role") or args.name
+    return f"DONE {role}" if role else None
+
+
+def default_sandbox_for_role(role: str) -> str:
+    lowered = role.lower()
+    if any(word in lowered for word in READ_ONLY_ROLE_WORDS):
+        return "read-only"
+    return "workspace-write"
+
+
+def equal_stack_ratio(total: int, existing_workers: int) -> float:
+    """Return split ratio that yields equal rows while appending to a worker stack."""
+    if total < 2:
+        raise ValueError("equal stack total must be at least 2")
+    if existing_workers < 1:
+        raise ValueError("equal stack ratio only applies after the first worker exists")
+    if existing_workers >= total:
+        raise ValueError("equal stack already contains the requested number of workers")
+    return 1 / (total - existing_workers + 1)
 
 
 def build_command(args: argparse.Namespace, prompt: str) -> str:
@@ -255,11 +303,12 @@ def main() -> int:
     parser.add_argument("--command", help="Raw command to run instead of codex. In direct mode, the prompt is appended as the final argument.")
     parser.add_argument("--cwd", default=os.getcwd(), help="Worker cwd. Defaults to current directory.")
     parser.add_argument("--orchestrator-pane", help="Pane id for the orchestrator. Defaults to focused pane.")
-    parser.add_argument("--sandbox", default="workspace-write", help="Codex sandbox for worker.")
-    parser.add_argument("--approval", default="on-request", help="Codex approval policy for worker. Default is auto/on-request.")
+    parser.add_argument("--sandbox", help="Codex sandbox for worker. Defaults to read-only for researcher/reviewer/verifier/reflector-like roles, otherwise workspace-write.")
+    parser.add_argument("--approval", default="never", help="Codex approval policy for worker. Default is never.")
     parser.add_argument("--model", help="Optional Codex model.")
     parser.add_argument("--thinking", default="medium", help="Codex reasoning effort. Use xhigh for researcher/planner, medium for workers.")
     parser.add_argument("--config", action="append", default=[], help="Extra codex -c key=value config. Repeatable.")
+    parser.add_argument("--expected-done-line", help="Expected standalone final line for downstream collection metadata. Defaults to DONE <role> when known.")
     parser.add_argument("--inject-prompt", action="store_true", help="Diagnostic mode: start the worker first, then send the prompt into the TUI with herdr send-text.")
     parser.add_argument("--launch-delay", type=float, default=3.0, help="Diagnostic injection mode only: seconds to wait before sending the prompt.")
     parser.add_argument("--submit-keys", type=submit_keys, default=default_submit_keys(), help="Diagnostic injection mode only: key sequence used to submit the prompt after send-text. Default: C-m. Quote space-separated multi-key sequences.")
@@ -267,6 +316,8 @@ def main() -> int:
     parser.add_argument("--right-ratio", type=valid_ratio, default=DEFAULT_RIGHT_RATIO, help="Ratio for the first right split that creates the worker column. Default: 0.62.")
     parser.add_argument("--stack-ratio", type=valid_ratio, default=DEFAULT_STACK_RATIO, help="Ratio for downward splits inside the worker column. Default: 0.50.")
     parser.add_argument("--stack-target", choices=("last", "anchor"), default="last", help="Pane to split for additional workers. Default: last, which appends at the bottom of the worker stack.")
+    parser.add_argument("--equal-stack-total", type=int, help="Expected total workers in this right-column batch. Computes append split ratios for equal-height rows; for 3 workers this uses 1/3 then 1/2.")
+    parser.add_argument("--reset-layout-state", action="store_true", help="Clear saved layout state for this orchestrator pane before spawning or printing layout state.")
     parser.add_argument("--print-layout-state", action="store_true", help="Print saved layout state for the orchestrator pane and exit without creating a worker.")
     parser.add_argument("--wait-started", type=float, default=0.0, help="Poll the worker pane for up to N seconds after launch and include a startup snapshot in the output JSON.")
     parser.add_argument("--startup-interval", type=float, default=0.5, help="Polling interval for --wait-started. Default: 0.5.")
@@ -280,6 +331,8 @@ def main() -> int:
     orchestrator = args.orchestrator_pane or focused_pane()["pane_id"]
     if not pane_exists(orchestrator):
         raise RuntimeError(f"Orchestrator pane not found: {orchestrator}")
+    if args.reset_layout_state:
+        state_path(orchestrator).unlink(missing_ok=True)
     if args.print_layout_state:
         print(json.dumps(load_layout(orchestrator), indent=2))
         return 0
@@ -291,17 +344,42 @@ def main() -> int:
         kimi_error = direct_kimi_prompt_error(args.command)
         if kimi_error:
             parser.error(kimi_error)
+    if args.equal_stack_total is not None:
+        if args.equal_stack_total < 2:
+            parser.error("--equal-stack-total must be at least 2")
+        if args.stack_target != "last":
+            parser.error("--equal-stack-total requires --stack-target last")
+
+    variables = vars_dict(args)
+    role = infer_role(args, variables)
+    if args.sandbox is None:
+        args.sandbox = default_sandbox_for_role(role)
+    expected_done_line = infer_expected_done_line(args, variables)
 
     layout = load_layout(orchestrator)
     if layout:
+        if args.equal_stack_total is not None:
+            layout_total = layout.get("equal_stack_total")
+            if layout_total is not None and layout_total != args.equal_stack_total:
+                parser.error(
+                    "--equal-stack-total does not match existing layout state; "
+                    "pass --reset-layout-state to start a new batch"
+                )
+            args.stack_ratio = equal_stack_ratio(args.equal_stack_total, len(layout["workers"]))
         split_target = layout["last_worker"] if args.stack_target == "last" else layout["right_column_anchor"]
         worker = split_pane(split_target, "down", args.stack_ratio)
         layout["last_worker"] = worker
         layout["workers"].append(worker)
         layout["stack_target"] = args.stack_target
+        if args.equal_stack_total is not None:
+            layout["stack_layout"] = "equal"
+            layout["equal_stack_total"] = args.equal_stack_total
     else:
         worker = split_pane(orchestrator, "right", args.right_ratio)
         layout = {"right_column_anchor": worker, "last_worker": worker, "workers": [worker], "stack_target": args.stack_target}
+        if args.equal_stack_total is not None:
+            layout["stack_layout"] = "equal"
+            layout["equal_stack_total"] = args.equal_stack_total
     save_layout(orchestrator, layout)
 
     prompt = read_prompt(args)
@@ -318,6 +396,10 @@ def main() -> int:
         "worker": args.name,
         "pane_id": worker,
         "orchestrator_pane": orchestrator,
+        "cwd": args.cwd,
+        "sandbox": args.sandbox,
+        "approval": args.approval,
+        "expected_done_line": expected_done_line,
         "prompt_delivery": "inject" if args.inject_prompt else "initial-argument",
         "submit_keys": args.submit_keys if args.inject_prompt and not args.no_submit else None,
         "layout": layout,

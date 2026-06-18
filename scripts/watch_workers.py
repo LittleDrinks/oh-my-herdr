@@ -11,6 +11,8 @@ import sys
 import time
 from pathlib import Path
 
+from herdr_cli import pane_list
+
 
 NON_TERMINAL = {"working"}
 TERMINAL_STATUSES = ("idle", "blocked", "done", "unknown")
@@ -26,11 +28,11 @@ def run(args: list[str]) -> None:
 
 
 def panes() -> list[dict]:
-    return run_json(["herdr", "pane", "list"])["result"]["panes"]
+    return pane_list()
 
 
-def panes_from_file(path: str) -> list[str]:
-    pane_ids: list[str] = []
+def pane_records_from_file(path: str) -> list[dict]:
+    records: list[dict] = []
     for line_number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), start=1):
         if not line.strip():
             continue
@@ -41,8 +43,12 @@ def panes_from_file(path: str) -> list[str]:
         pane_id = record.get("pane_id")
         if not isinstance(pane_id, str) or not pane_id:
             raise RuntimeError(f"Missing pane_id in pane file {path}:{line_number}")
-        pane_ids.append(pane_id)
-    return pane_ids
+        records.append(record)
+    return records
+
+
+def panes_from_file(path: str) -> list[str]:
+    return [record["pane_id"] for record in pane_records_from_file(path)]
 
 
 def focused_pane_id() -> str:
@@ -80,20 +86,41 @@ def snapshot(orchestrator: str) -> dict[str, str]:
     return result
 
 
-def collect_worker(pane_id: str, session: str, role: str, lines: int) -> str:
+def collect_worker(
+    pane_id: str,
+    session: str,
+    role: str,
+    lines: int,
+    collection_kind: str,
+    expected_done_line: str | None,
+    worktree: str | None,
+    no_postflight_git: bool,
+    allowed_paths: list[str],
+) -> str:
     script = Path(__file__).with_name("collect_worker.py")
+    command = [
+        str(script),
+        "--pane",
+        pane_id,
+        "--session",
+        session,
+        "--role",
+        role,
+        "--lines",
+        str(lines),
+        "--collection-kind",
+        collection_kind,
+    ]
+    if worktree:
+        command.extend(["--worktree", worktree])
+    if expected_done_line:
+        command.extend(["--expected-done-line", expected_done_line])
+    if no_postflight_git:
+        command.append("--no-postflight-git")
+    for allowed_path in allowed_paths:
+        command.extend(["--allowed-path", allowed_path])
     result = subprocess.run(
-        [
-            str(script),
-            "--pane",
-            pane_id,
-            "--session",
-            session,
-            "--role",
-            role,
-            "--lines",
-            str(lines),
-        ],
+        command,
         check=True,
         text=True,
         capture_output=True,
@@ -101,24 +128,60 @@ def collect_worker(pane_id: str, session: str, role: str, lines: int) -> str:
     return result.stdout.strip()
 
 
-def archive_note(args: argparse.Namespace, pane_id: str) -> str:
+def pane_sort_key(pane_id: str) -> tuple[str, int, str]:
+    prefix, sep, suffix = pane_id.rpartition("-")
+    if sep and suffix.isdigit():
+        return (prefix, int(suffix), pane_id)
+    return (pane_id, -1, pane_id)
+
+
+def close_panes_after_batch(pane_ids: list[str]) -> list[str]:
+    closed: list[str] = []
+    for pane_id in sorted(dict.fromkeys(pane_ids), key=pane_sort_key, reverse=True):
+        try:
+            run(["herdr", "pane", "close", pane_id])
+            closed.append(pane_id)
+        except subprocess.CalledProcessError:
+            continue
+    return closed
+
+
+def archive_note(args: argparse.Namespace, pane_id: str, pane_metadata: dict[str, dict]) -> str:
     if not args.archive_session:
         return ""
-    role = f"worker-{pane_id}"
+    metadata = pane_metadata.get(pane_id, {})
+    role = metadata.get("worker") if isinstance(metadata.get("worker"), str) else f"worker-{pane_id}"
+    expected_done_line = args.expected_done_line
+    if not expected_done_line and isinstance(metadata.get("expected_done_line"), str):
+        expected_done_line = metadata["expected_done_line"]
+    metadata_cwd = metadata.get("cwd")
+    worktree = args.worktree or (metadata_cwd if isinstance(metadata_cwd, str) and metadata_cwd else None)
     try:
         collected = collect_worker(
             pane_id,
             args.archive_session,
             role,
             args.archive_lines,
+            args.collection_kind,
+            expected_done_line,
+            worktree,
+            args.no_postflight_git,
+            args.allowed_path,
         ).splitlines()
         return f" {collected[-1]}" if collected else ""
     except Exception as exc:
         return f" Archive failed: {exc}"
 
 
-def notify(args: argparse.Namespace, orchestrator: str, pane_id: str, old_status: str, new_status: str) -> None:
-    message = f"[herdr] {pane_id}: {old_status}->{new_status}.{archive_note(args, pane_id)} Read output."
+def notify(
+    args: argparse.Namespace,
+    orchestrator: str,
+    pane_id: str,
+    old_status: str,
+    new_status: str,
+    pane_metadata: dict[str, dict],
+) -> None:
+    message = f"[herdr] {pane_id}: {old_status}->{new_status}.{archive_note(args, pane_id, pane_metadata)} Read output."
     if args.notify_mode == "stdout":
         print(message, flush=True)
     elif args.notify_mode == "pane":
@@ -185,29 +248,53 @@ def main() -> int:
     parser.add_argument("--use-herdr-wait", action="store_true", help="For explicit --pane values, block on `herdr wait agent-status` instead of polling pane list.")
     parser.add_argument("--notify-mode", choices=("pane", "stdout", "none"), default="pane", help="Notification target. Default: pane.")
     parser.add_argument("--once", action="store_true", help="Exit after the first notification.")
+    parser.add_argument("--until-all-terminal", action="store_true", help="Exit after all scoped panes have left working state. This is explicit batch-complete mode.")
     parser.add_argument("--archive-session", help="If set, collect changed worker panes under agent-runs/<session>.")
+    parser.add_argument("--close-after-archive", action="store_true", help="After all scoped panes are terminal and archived, close them in descending pane-id order to avoid id compaction hazards. Incompatible with --once.")
     parser.add_argument("--archive-lines", type=int, default=2000, help="Lines to archive per worker.")
+    parser.add_argument("--collection-kind", choices=("final", "snapshot"), default="final", help="Artifact kind to write during archival. Default: final.")
+    parser.add_argument("--expected-done-line", help="Exact standalone DONE line expected somewhere in each captured transcript unless pane-file metadata provides one.")
+    parser.add_argument("--worktree", help="Git worktree for postflight dirty-state capture. Defaults to pane-file cwd metadata; unavailable when neither is set.")
+    parser.add_argument("--no-postflight-git", action="store_true", help="Skip postflight git status capture during archival collection.")
+    parser.add_argument("--allowed-path", action="append", default=[], help="Allowed changed path or glob for postflight scope validation. Repeatable.")
     args = parser.parse_args()
 
     if os.environ.get("HERDR_ENV") != "1":
         raise RuntimeError("HERDR_ENV is not 1; run this from inside herdr.")
 
     orchestrator = args.orchestrator_pane or focused_pane_id()
+    pane_metadata: dict[str, dict] = {}
     if args.pane_file:
-        args.pane.extend(panes_from_file(args.pane_file))
+        for record in pane_records_from_file(args.pane_file):
+            args.pane.append(record["pane_id"])
+            pane_metadata[record["pane_id"]] = record
         args.pane = list(dict.fromkeys(args.pane))
 
     if args.use_herdr_wait and not args.pane:
         parser.error("--use-herdr-wait requires at least one --pane")
+    if args.once and args.until_all_terminal:
+        parser.error("--once and --until-all-terminal are mutually exclusive")
+    if args.close_after_archive and args.once:
+        parser.error("--close-after-archive is incompatible with --once; use --until-all-terminal for batch cleanup")
+    if args.close_after_archive and not args.archive_session:
+        parser.error("--close-after-archive requires --archive-session")
 
     if args.use_herdr_wait:
         remaining = list(dict.fromkeys(args.pane))
+        completed: list[str] = []
         while remaining:
             pane_id, new_status = wait_until_any_not_working(remaining, min(args.interval, 1.0))
-            notify(args, orchestrator, pane_id, "working", new_status)
+            notify(args, orchestrator, pane_id, "working", new_status, pane_metadata)
+            completed.append(pane_id)
             if args.once:
                 return 0
             remaining = [candidate for candidate in remaining if candidate != pane_id]
+        if args.close_after_archive:
+            closed = close_panes_after_batch(completed)
+            if args.notify_mode == "stdout":
+                print(f"[herdr] closed archived panes: {', '.join(closed) if closed else '(none)'}", flush=True)
+            elif args.notify_mode == "pane":
+                send_message(orchestrator, f"[herdr] closed archived panes: {', '.join(closed) if closed else '(none)'}")
         return 0
 
     previous = snapshot(orchestrator)
@@ -220,12 +307,33 @@ def main() -> int:
         current = snapshot(orchestrator)
         if args.pane:
             current = {pane_id: status for pane_id, status in current.items() if pane_id in wanted}
+        if args.until_all_terminal and args.pane and all(
+            current.get(pane_id) and current[pane_id] not in NON_TERMINAL for pane_id in wanted
+        ):
+            completed = []
+            for pane_id, old_status in previous.items():
+                new_status = current.get(pane_id)
+                if old_status in NON_TERMINAL and new_status and new_status not in NON_TERMINAL:
+                    notify(args, orchestrator, pane_id, old_status, new_status, pane_metadata)
+                if new_status and new_status not in NON_TERMINAL:
+                    completed.append(pane_id)
+            if args.close_after_archive:
+                closed = close_panes_after_batch(completed)
+                if args.notify_mode == "stdout":
+                    print(f"[herdr] closed archived panes: {', '.join(closed) if closed else '(none)'}", flush=True)
+                elif args.notify_mode == "pane":
+                    send_message(orchestrator, f"[herdr] closed archived panes: {', '.join(closed) if closed else '(none)'}")
+            return 0
         for pane_id, old_status in previous.items():
             new_status = current.get(pane_id)
             if old_status in NON_TERMINAL and new_status and new_status not in NON_TERMINAL:
-                notify(args, orchestrator, pane_id, old_status, new_status)
+                notify(args, orchestrator, pane_id, old_status, new_status, pane_metadata)
                 if args.once:
                     return 0
+        if args.until_all_terminal and not args.pane and current and all(
+            status not in NON_TERMINAL for status in current.values()
+        ):
+            return 0
         previous = current
 
 

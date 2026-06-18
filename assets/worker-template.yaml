@@ -14,6 +14,7 @@ task_steps:
   - "Read only the files needed for this role."
   - "Make the smallest change that satisfies the goal."
   - "Run the allowed check if feasible."
+  - "If this is a researcher, verifier, or reviewer role, keep the task read-only and report any command that would require write access instead of running it."
   - "Report any skipped check with the reason."
 required_report_sections:
   - "Changed files"

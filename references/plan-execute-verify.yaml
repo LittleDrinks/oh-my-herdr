@@ -34,18 +34,23 @@ roles:
   researcher:
     purpose: "Gather facts, docs, issue context, and likely impact without editing files."
     may_edit: false
+    default_sandbox: read-only
   implementer:
     purpose: "Make the smallest scoped code or doc change."
     may_edit: true
+    default_sandbox: workspace-write
   verifier:
     purpose: "Run agreed checks in the project-required environment and report exact results."
     may_edit: false
+    default_sandbox: read-only
   reviewer:
     purpose: "Independently inspect diff for bugs, missing tests, and scope creep."
     may_edit: false
+    default_sandbox: read-only
   committer:
     purpose: "After user approval, handle staging, commit message, push, PR/issue mechanics."
     may_edit: false
+    default_sandbox: read-only
     requires_user_confirmation: true
 
 phases:
@@ -85,9 +90,12 @@ phases:
     actions:
       - create prompts from assets/worker-template.yaml or assets/committer-template.yaml
       - start workers with scripts/spawn_worker.py
+      - use fresh panes for new prompts to avoid transcript leakage
+      - prefer read-only sandbox for researcher, verifier, reviewer, and reflector roles
       - start scripts/watch_workers.py for long-running work
     outputs:
       - worker_pane_ids
+      - expected_done_lines
       - watcher_status
     gate:
       pass_when: "worker panes are visible and prompts were submitted"
@@ -138,10 +146,15 @@ phases:
     goal: "Preserve enough worker output to audit the handoff."
     actions:
       - run scripts/collect_worker.py for relevant panes
+      - validate expected_done_line, done_line_seen, completion_kind, and completion_status in run metadata
+      - distinguish final collection from interim snapshots with collection_kind
+      - capture postflight git dirty-state metadata and scope validation where applicable
       - inspect current git status and diff
       - ensure generated logs remain ignored or local
     outputs:
       - collected_artifacts
+      - per_worker_result_json
+      - completion_statuses
       - final_diff_scope
     gate:
       pass_when: "orchestrator can explain what changed and why"

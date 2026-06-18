@@ -54,6 +54,11 @@ scripts/spawn_worker.py \
   --thinking medium
 ```
 
+`spawn_worker.py` records the expected final `DONE <role>` line in its launch JSON and in `--pane-file`
+JSONL records. Researcher, verifier, reviewer, and reflector-like role names default to `--sandbox read-only`;
+other Codex workers default to `workspace-write`. Pass `--sandbox` explicitly when a role name would otherwise
+choose the wrong default.
+
 ## Kimi Direct Commands
 
 For non-interactive Kimi workers, use `--command "kimi -p"` or `--command "kimi --prompt"` and let
@@ -96,5 +101,44 @@ When worker pane ids are known from `spawn_worker.py`, prefer:
 scripts/watch_workers.py --orchestrator-pane w123-1 --pane w123-2 --use-herdr-wait --once
 ```
 
+`--once` means "wake on the first worker transition". For a batch where the orchestrator should wait until
+every scoped pane has left `working`, use explicit batch-complete mode:
+
+```bash
+scripts/watch_workers.py \
+  --orchestrator-pane w123-1 \
+  --pane-file /tmp/herdr-orchestrator/my-run.panes.jsonl \
+  --use-herdr-wait \
+  --until-all-terminal \
+  --archive-session my-run \
+  --close-after-archive
+```
+
 The default `--notify-mode pane` injects one short line into the orchestrator pane when a worker leaves
 `working`. Use `--notify-mode stdout` for terminal supervision or `--notify-mode none` for archive-only runs.
+
+For a right-column batch that should be visually equal-height, pass the same `--equal-stack-total` to every
+spawn in the batch and reset stale layout state on the first spawn:
+
+```bash
+scripts/spawn_worker.py --orchestrator-pane w123-1 --pane-file "$PANES" \
+  --name worker-a --equal-stack-total 3 --reset-layout-state ...
+scripts/spawn_worker.py --orchestrator-pane w123-1 --pane-file "$PANES" \
+  --name worker-b --equal-stack-total 3 ...
+scripts/spawn_worker.py --orchestrator-pane w123-1 --pane-file "$PANES" \
+  --name worker-c --equal-stack-total 3 ...
+```
+
+## Collection Metadata
+
+`scripts/collect_worker.py` writes `.final.txt`, `.final.ansi`, `.run.json`, and `.result.json` artifacts by
+default. Use `--collection-kind snapshot` for interim captures. Final collection validates that the captured
+transcript contains a standalone line exactly matching `--expected-done-line`, or `DONE <role>` when `--role`
+is provided, and records `expected_done_line`, `done_line_seen`, `completion_kind`, `completion_status`, and
+`observed_final_line` for diagnostics.
+
+The collector also records `git status` postflight metadata for the worker cwd passed via `--worktree`; when
+archiving from a `spawn_worker.py --pane-file`, `watch_workers.py` forwards the recorded `cwd`. If no worker
+cwd is available, postflight metadata is marked unavailable instead of using the orchestrator's current
+directory. Add `--allowed-path <path-or-glob>` to flag dirty files outside the worker's approved scope, or
+`--no-postflight-git` when skipping git status capture.

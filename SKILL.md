@@ -45,13 +45,16 @@ Use `scripts/spawn_worker.py` instead of manually alternating right and down spl
 - Splits the first worker to the right of the orchestrator pane with `--right-ratio` (default `0.62`) so the orchestrator remains readable.
 - Splits later workers downward inside the right-side worker stack with `--stack-ratio` (default `0.50`).
 - Uses `--stack-target last` by default, which appends each new worker at the bottom of the right column instead of repeatedly squeezing the orchestrator pane. Use `--stack-target anchor` only when you intentionally want to split the first right-column worker.
+- For a known-size batch where the right worker column should be equal-height, pass `--equal-stack-total N` on every spawn in that batch. For three workers this computes a 1/3 split for the second worker and a 1/2 split for the third. Use `--reset-layout-state` on the first worker of a fresh batch when stale layout state may exist.
 - Stores only ephemeral layout state in `/tmp/herdr-orchestrator`.
 - Leaves focus on the orchestrator pane when herdr supports `--no-focus`.
 - Starts `codex` with the rendered prompt as the initial `PROMPT` argument by default. This avoids TUI submission races where injected text can remain unsubmitted or escape into the shell.
 - Keeps `--inject-prompt` as a diagnostic/manual mode that starts the worker first, waits briefly, sends the prompt into the worker UI, then optionally submits it.
 - In diagnostic injection mode only, submits the prompt with `C-m` by default. Override with `--submit-keys "Enter"` or `HERDR_WORKER_SUBMIT_KEYS="Enter"` only when testing prompt-delivery behavior.
-- Defaults Codex workers to auto/on-request approvals and `medium` reasoning effort. Use `--thinking xhigh` for researcher/planner workers.
-- Can append each launched pane to a JSONL file with `--pane-file`, which makes multi-worker watch commands less error-prone.
+- Defaults Codex workers to no approval prompts (`-a never`) and `medium` reasoning effort. Researcher, reviewer, verifier, and reflector-like roles default to `--sandbox read-only`; other roles default to `workspace-write`. Use `--approval on-request` only when interactive approval prompts are intentionally required. Use `--thinking xhigh` for researcher/planner workers.
+- Records `expected_done_line` in launch JSON and pane JSONL metadata. Template launches infer this from `--var role=...`; custom launches can pass `--expected-done-line`.
+- Can append each launched pane to a JSONL file with `--pane-file`, which makes multi-worker watch commands less error-prone and carries collection metadata into the watcher.
+- Always spawn a fresh worker pane for a new prompt. Do not reuse an old worker pane or send a new task into a pane with prior transcript context; collect and close the old pane first when its output is no longer needed.
 
 Typical use:
 
@@ -80,18 +83,19 @@ When tasks are independent, dispatch them as a batch and then wait once:
 PANES=/tmp/herdr-orchestrator/<session>.panes.jsonl
 
 scripts/spawn_worker.py --orchestrator-pane <main-pane-id> --pane-file "$PANES" \
-  --name worker-a --template assets/worker-template.yaml ...
+  --name worker-a --equal-stack-total 3 --reset-layout-state --template assets/worker-template.yaml ...
 scripts/spawn_worker.py --orchestrator-pane <main-pane-id> --pane-file "$PANES" \
-  --name worker-b --template assets/worker-template.yaml ...
+  --name worker-b --equal-stack-total 3 --template assets/worker-template.yaml ...
 scripts/spawn_worker.py --orchestrator-pane <main-pane-id> --pane-file "$PANES" \
-  --name worker-c --template assets/worker-template.yaml ...
+  --name worker-c --equal-stack-total 3 --template assets/worker-template.yaml ...
 
 scripts/watch_workers.py \
   --orchestrator-pane <main-pane-id> \
   --pane-file "$PANES" \
   --use-herdr-wait \
+  --until-all-terminal \
   --archive-session <session> \
-  --once
+  --close-after-archive
 ```
 
 If more than one worker can run without depending on another worker's output, do not run a watcher between
@@ -203,7 +207,16 @@ automatically collect worker pane output when a worker leaves `working`.
 
 The default `--notify-mode pane` sends one short line into the orchestrator pane. That is the best default when
 the main agent must resume promptly. Use `--notify-mode stdout` for shell-level supervision, or `--notify-mode none`
-when archival output is sufficient and no pane wake-up is desired.
+when archival output is sufficient and no pane wake-up is desired. `--once` means "return after the first worker
+transition"; it is not a batch-complete wait. Use `--until-all-terminal` when every scoped worker must leave
+`working` before the watcher exits.
+
+When `--archive-session` is set, the watcher calls `collect_worker.py` with `--collection-kind final` by
+default. If it reads pane metadata from `--pane-file`, it forwards each worker name, cwd, sandbox, and expected
+DONE line into the collector. Use `--collection-kind snapshot` only for interim captures where the worker is not
+expected to have reached its final report yet.
+Add `--close-after-archive` with `--until-all-terminal` to close completed worker panes after all scoped panes
+have been archived. The watcher closes pane ids in descending order to reduce Herdr pane-id compaction hazards.
 
 ### Long-Running Goal Keepalive
 
@@ -244,11 +257,31 @@ After a worker finishes, collect its visible pane output before closing it:
 
 The collector writes under `agent-runs/<session>/`:
 
-- `<prefix>.final.txt`: unwrapped text capture
-- `<prefix>.final.ansi`: ANSI capture for UI debugging
-- `<prefix>.run.json`: pane metadata and artifact paths
+- `<prefix>.final.txt` or `<prefix>.snapshot.txt`: unwrapped text capture
+- `<prefix>.final.ansi` or `<prefix>.snapshot.ansi`: ANSI capture for UI debugging
+- `<prefix>.run.json`: pane metadata, collection kind, completion fields, artifact paths, and postflight git state
+- `<prefix>.result.json`: compact per-worker completion result for machine-readable summaries
 
 Review the captured output and the current diff yourself before trusting a worker result.
+By default, collection expects the final non-empty line to be exactly `DONE <role>` when `--role` is set.
+Pass `--expected-done-line` to validate a different contract or `--collection-kind snapshot` for interim
+captures. The metadata includes `expected_done_line`, `done_line_seen`, `completion_kind`, and
+`completion_status`; treat `completion_status: incomplete` as a prompt-contract failure even if the transcript
+contains the expected line earlier.
+
+Collection also captures a postflight git dirty-state snapshot by default:
+
+```bash
+scripts/collect_worker.py \
+  --pane w123-2 \
+  --session issue-114-tests \
+  --role backend-cache-tests \
+  --allowed-path backend/database.py \
+  --allowed-path backend/test_submit_flow.py
+```
+
+Use `--no-postflight-git` only when the collection target is not a git worktree. `allowed_path` values are
+path prefixes or shell-style globs; changed files outside them are reported in `outside_allowed_paths`.
 
 Collect by the exact `pane_id` reported by `spawn_worker.py`, the watcher notification, or the pane JSONL
 file. Do not collect by visual position or pane number after closing another worker: terminal multiplexers can
@@ -274,10 +307,28 @@ collection, role boundaries, gates, and YAML/script changes needed before the ne
 Every worker prompt must include:
 
 - Scope: exact issue, files, or behavior under review.
-- Authority: whether the worker may edit files, run tests, or only inspect.
+- Authority: whether the worker may edit files, run tests, or only inspect. Prefer `--sandbox read-only` for researcher, verifier, reviewer, and reflector roles.
 - Environment: repo-required validation commands, usually containerized.
 - Boundaries: files or domains that must not be touched.
 - Output contract: finish with `DONE <worker-name>` and list commands, results, changed files, and blockers.
+
+### Large Artifact Transfer Prompts
+
+When a worker is asked to move large local or WSL artifacts to a remote SSH host, prefer a resumable dry-run
+first and keep destructive or persistent remote writes out of the harness unless the user explicitly approves
+the exact source and destination.
+
+- Default to `rsync -aP --partial --append-verify --info=progress2 --dry-run -e ssh <source>/ <host>:<dest>/`
+  for directory trees or rerunnable dataset uploads. Add `--bwlimit=<KiB/s>` when the transfer must avoid
+  saturating shared links, and add compression only for text-like or sparse data after checking CPU/network
+  tradeoffs.
+- Use `scp -r -l <Kbit/s>` or `sftp -b <batchfile> -l <Kbit/s>` only for simple one-shot copies where restart
+  cost is acceptable. These are easy to operate but weaker for large interrupted transfers.
+- Use `tar -cf - <source> | ssh <host> 'tar -xf - -C <dest>'` only when preserving a stream is more useful than
+  resumability, such as many tiny files on a fast stable link. Add `-z` or `--zstd` only when compression is
+  expected to reduce elapsed time rather than shift the bottleneck to CPU.
+- Never benchmark with real datasets from an orchestrator prompt. If a transfer test is needed, use tiny
+  temporary files and clean up only those explicitly created for the test.
 
 ## Reporting
 

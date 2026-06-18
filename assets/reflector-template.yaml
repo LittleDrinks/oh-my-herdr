@@ -2,7 +2,7 @@ role: reflector
 goal: "Review the archived worker panes and summarize harness/orchestration problems from this flow."
 inputs:
   - "Session directory: {{run_dir}}"
-  - "Read collected *.final.txt and *.run.json files only as needed."
+  - "Read collected *.final.txt, *.snapshot.txt, *.run.json, and *.result.json files only as needed."
 forbidden_actions:
   - "Do not edit repository files."
   - "Do not run project tests."
