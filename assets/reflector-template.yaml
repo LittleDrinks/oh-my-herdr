@@ -1,8 +1,9 @@
 role: reflector
-goal: "Review the archived worker panes and summarize harness/orchestration problems from this flow."
+goal: "Review structured events first, then archived worker panes only when needed, and summarize harness/orchestration problems from this flow."
 inputs:
   - "Session directory: {{run_dir}}"
-  - "Read collected *.final.txt, *.snapshot.txt, *.run.json, and *.result.json files only as needed."
+  - "Read /tmp/herdr-orchestrator/<session>/events.jsonl and worker handoff summaries first."
+  - "Read collected *.final.txt and *.snapshot.txt only when structured events and *.result.json are insufficient."
 forbidden_actions:
   - "Do not edit repository files."
   - "Do not run project tests."

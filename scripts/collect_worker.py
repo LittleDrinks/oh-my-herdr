@@ -192,6 +192,41 @@ def git_postflight(worktree: str | None, allowed_paths: list[str]) -> dict:
     return base
 
 
+def handoff_metadata(path: str | None) -> dict:
+    result = {
+        "path": path,
+        "exists": False,
+        "is_file": False,
+        "next_worker_type": None,
+        "status": None,
+        "summary": None,
+        "error": None,
+    }
+    if not path:
+        result["error"] = "handoff path unavailable"
+        return result
+    handoff = Path(path)
+    result["exists"] = handoff.exists()
+    result["is_file"] = handoff.is_file()
+    if not handoff.exists() or not handoff.is_file():
+        return result
+    try:
+        import yaml
+
+        data = yaml.safe_load(handoff.read_text(encoding="utf-8"))
+    except Exception as exc:
+        result["error"] = str(exc)
+        return result
+    if not isinstance(data, dict):
+        result["error"] = "handoff is not a mapping"
+        return result
+    for key in ("next_worker_type", "status", "summary"):
+        value = data.get(key)
+        if isinstance(value, str):
+            result[key] = value
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pane", required=True, help="Worker pane id to collect.")
@@ -204,6 +239,7 @@ def main() -> int:
     parser.add_argument("--worktree", help="Worker git worktree used for postflight dirty-state capture. Usually supplied from pane-file cwd metadata.")
     parser.add_argument("--no-postflight-git", action="store_true", help="Skip postflight git status capture.")
     parser.add_argument("--allowed-path", action="append", default=[], help="Allowed changed path or glob for postflight scope validation. Repeatable.")
+    parser.add_argument("--handoff-path", help="Expected worker handoff path. Collector records only compact handoff metadata.")
     parser.add_argument("--close", action="store_true", help="Close the worker pane after collection.")
     args = parser.parse_args()
 
@@ -227,6 +263,7 @@ def main() -> int:
         collection_kind,
     )
     postflight = None if args.no_postflight_git else git_postflight(args.worktree, args.allowed_path)
+    handoff = handoff_metadata(args.handoff_path)
 
     metadata = {
         "session": args.session,
@@ -241,6 +278,7 @@ def main() -> int:
         "collected_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "pane": info,
         "postflight_git": postflight,
+        "handoff": handoff,
         "artifacts": {
             f"{collection_kind}_text": str(final_txt),
             f"{collection_kind}_ansi": str(final_ansi),
@@ -261,6 +299,7 @@ def main() -> int:
         "completion_status": completion["completion_status"],
         "observed_final_line": completion["observed_final_line"],
         "postflight_git": postflight,
+        "handoff": handoff,
         "artifacts": {
             "text": str(final_txt),
             "ansi": str(final_ansi),

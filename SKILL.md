@@ -35,12 +35,16 @@ state machine. Keep project-specific commands in worker prompts so this skill re
    current worker is busy, and spawn any independent research, verification, harness, data, or planning work first.
 6. Start one `scripts/watch_workers.py` process over all known worker panes and stop manually polling workers.
    Prefer a long blocking wait over repeated short waits; the watcher is the token-saving mechanism.
-7. Collect worker outputs with `scripts/collect_worker.py` when useful for auditability.
-8. For issue delivery loops, accept only worker handoffs with two routing fields: `next_worker_type` and
-   `handoff_path`. Invalid transitions block rather than continuing.
-9. At flow close, run `scripts/reflect_flow.py` to spawn a reflector worker over archived pane output.
-10. Reconcile disagreements, request follow-up workers when needed, and report decision-ready status to the user.
-11. Only after explicit approval, delegate Git/GitHub mechanics to a committer worker using `assets/committer-template.yaml`.
+7. Treat worker handoff files and `/tmp/herdr-orchestrator/<session>/events.jsonl` as the hot path.
+   Do not read full worker transcripts to decide the next step.
+8. Collect worker outputs with `scripts/collect_worker.py` only for cold audit, failures, or explicit
+   harness reflection. Collector artifacts are not orchestration input.
+9. For issue delivery loops, accept only worker handoffs that provide `next_worker_type` and a handoff path.
+   Invalid transitions block rather than continuing.
+10. At flow close or after failures, run `scripts/reflect_flow.py` over structured events first; archived pane
+   output is fallback evidence, not the default context source.
+11. Reconcile disagreements, request follow-up workers when needed, and report decision-ready status to the user.
+12. Only after explicit approval, delegate Git/GitHub mechanics to a committer worker using `assets/committer-template.yaml`.
 
 ### Issue Delivery Loop
 
@@ -61,7 +65,21 @@ plan -> implement -> verify* -> ci -> pr
 - Workers advance only by writing a handoff document and proposing `next_worker_type`; validate it with:
 
 ```bash
-scripts/progress.py --current <worker-type> --next <next-worker-type> --handoff <handoff.md>
+scripts/progress.py --current <worker-type> --handoff <handoff.yaml>
+```
+
+For compatibility, `--next <next-worker-type>` is still accepted. Prefer putting `next_worker_type` in the
+handoff file so handoff is the single hot-path artifact. A minimal handoff is:
+
+```yaml
+next_worker_type: verify
+status: pass
+summary: "One sentence describing what is ready for the next worker."
+evidence:
+  - "command or artifact path"
+changed_files:
+  - "relative/path"
+blockers: []
 ```
 
 ## Worker Layout
@@ -239,10 +257,12 @@ when archival output is sufficient and no pane wake-up is desired. `--once` mean
 transition"; it is not a batch-complete wait. Use `--until-all-terminal` when every scoped worker must leave
 `working` before the watcher exits.
 
-When `--archive-session` is set, the watcher calls `collect_worker.py` with `--collection-kind final` by
-default. If it reads pane metadata from `--pane-file`, it forwards each worker name, cwd, sandbox, and expected
-DONE line into the collector. Use `--collection-kind snapshot` only for interim captures where the worker is not
-expected to have reached its final report yet.
+Use `--event-session <name> --no-archive` for the normal hot path: the watcher writes structured events to
+`/tmp/herdr-orchestrator/<session>/events.jsonl` and skips `collect_worker.py`. When `--archive-session` is set
+without `--no-archive`, the watcher also calls `collect_worker.py` with `--collection-kind final` by default. If
+it reads pane metadata from `--pane-file`, it forwards each worker name, cwd, sandbox, expected DONE line, and
+handoff path into the collector. Use `--collection-kind snapshot` only for interim captures where the worker is
+not expected to have reached its final report yet.
 Add `--close-after-archive` with `--until-all-terminal` to close completed worker panes after all scoped panes
 have been archived. The watcher closes pane ids in descending order to reduce Herdr pane-id compaction hazards.
 
@@ -273,7 +293,8 @@ sleep 1800
 
 ## Collection
 
-After a worker finishes, collect its visible pane output before closing it:
+Collector is cold audit. Do not use it as the normal handoff mechanism. After a worker finishes, collect visible
+pane output only when you need failure evidence, an audit trail, or harness reflection data:
 
 ```bash
 .codex/skills/herdr-orchestrator/scripts/collect_worker.py \
@@ -290,14 +311,16 @@ The collector writes under `agent-runs/<session>/`:
 - `<prefix>.run.json`: pane metadata, collection kind, completion fields, artifact paths, and postflight git state
 - `<prefix>.result.json`: compact per-worker completion result for machine-readable summaries
 
-Review the captured output and the current diff yourself before trusting a worker result.
+For normal orchestration, read the worker handoff and structured events, not captured transcript text. Review
+captured output only when a worker blocks, progress validation fails, CI fails, or the user asks for audit.
 By default, collection expects the final non-empty line to be exactly `DONE <role>` when `--role` is set.
 Pass `--expected-done-line` to validate a different contract or `--collection-kind snapshot` for interim
 captures. The metadata includes `expected_done_line`, `done_line_seen`, `completion_kind`, and
 `completion_status`; treat `completion_status: incomplete` as a prompt-contract failure even if the transcript
 contains the expected line earlier.
 
-Collection also captures a postflight git dirty-state snapshot by default:
+Collection also captures a compact handoff summary when `--handoff-path` is provided, and a postflight git
+dirty-state snapshot by default:
 
 ```bash
 scripts/collect_worker.py \
@@ -319,7 +342,8 @@ next collection command.
 
 ## Reflection
 
-At the end of a flow, spawn a reflector worker to inspect archived panes and summarize harness problems:
+At the end of a flow, spawn a reflector worker to inspect structured events first and archived panes only when
+needed to summarize harness problems:
 
 ```bash
 .codex/skills/herdr-orchestrator/scripts/reflect_flow.py \

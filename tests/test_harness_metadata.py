@@ -151,15 +151,33 @@ class HarnessMetadataTests(unittest.TestCase):
         self.assertEqual(result["scope_status"], "unavailable")
         self.assertIn("worker cwd unavailable", result["error"])
 
+    def test_handoff_metadata_reads_compact_fields_only(self) -> None:
+        handoff = self._tmp_file("handoff.yaml")
+        handoff.write_text(
+            "next_worker_type: verify\nstatus: pass\nsummary: one sentence\nlarge_body: ignored\n",
+            encoding="utf-8",
+        )
+
+        result = collect_worker.handoff_metadata(str(handoff))
+
+        self.assertTrue(result["exists"])
+        self.assertTrue(result["is_file"])
+        self.assertEqual(result["next_worker_type"], "verify")
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["summary"], "one sentence")
+        self.assertNotIn("large_body", result)
+
     def test_watcher_archive_uses_pane_metadata_cwd(self) -> None:
         args = SimpleNamespace(
             archive_session="run",
+            no_archive=False,
             archive_lines=2000,
             collection_kind="final",
             expected_done_line=None,
             worktree=None,
             no_postflight_git=False,
             allowed_path=[],
+            handoff_path=None,
         )
         calls = []
 
@@ -184,6 +202,20 @@ class HarnessMetadataTests(unittest.TestCase):
         self.assertEqual(calls[0][2], "verifier")
         self.assertEqual(calls[0][5], "DONE verifier")
         self.assertEqual(calls[0][6], "/worker/repo")
+        self.assertIsNone(calls[0][9])
+
+    def test_archive_note_skips_collector_when_no_archive(self) -> None:
+        args = SimpleNamespace(
+            archive_session="run",
+            no_archive=True,
+            progress=False,
+        )
+
+        with patch.object(watch_workers, "collect_worker") as fake_collect:
+            note = watch_workers.archive_note(args, "p1", {}, "/tmp/events.jsonl")
+
+        self.assertEqual(note, "")
+        fake_collect.assert_not_called()
 
     def test_spawn_infers_read_only_sandbox_from_template_role(self) -> None:
         args = SimpleNamespace(name="smoke-worker", var=["role=reviewer"])
@@ -253,7 +285,51 @@ class HarnessMetadataTests(unittest.TestCase):
             )
 
         self.assertIn("Progress accepted: plan->implement", note)
-        fake_progress.assert_called_once_with("plan", "implement", "/tmp/handoff.md", None)
+        fake_progress.assert_called_once_with("plan", "implement", "/tmp/handoff.md", None, None, "p1")
+
+    def test_progress_note_allows_next_from_handoff(self) -> None:
+        args = SimpleNamespace(
+            progress=True,
+            current_worker_type=None,
+            next_worker_type=None,
+            handoff_path=None,
+            machine=None,
+        )
+        with patch.object(
+            watch_workers,
+            "progress_check",
+            return_value={
+                "status": "accepted",
+                "current": "plan",
+                "next_worker_type": "implement",
+                "handoff_path": "/tmp/handoff.yaml",
+                "exit_code": 0,
+            },
+        ) as fake_progress:
+            note = watch_workers.progress_note(
+                args,
+                "p1",
+                {
+                    "p1": {
+                        "worker_type": "plan",
+                        "handoff_path": "/tmp/handoff.yaml",
+                    }
+                },
+            )
+
+        self.assertIn("Progress accepted: plan->implement", note)
+        fake_progress.assert_called_once_with("plan", None, "/tmp/handoff.yaml", None, None, "p1")
+
+    def test_collector_result_path_extracts_result_metadata_line(self) -> None:
+        result = watch_workers.collector_result_path(
+            [
+                "Collected pane: p1",
+                "Run metadata: agent-runs/run/a.run.json",
+                "Result metadata: agent-runs/run/a.result.json",
+            ]
+        )
+
+        self.assertEqual(result, "agent-runs/run/a.result.json")
 
     def test_progress_note_blocks_when_missing_handoff(self) -> None:
         args = SimpleNamespace(
@@ -267,6 +343,16 @@ class HarnessMetadataTests(unittest.TestCase):
         note = watch_workers.progress_note(args, "p1", {})
 
         self.assertIn("Progress blocked: missing handoff path", note)
+
+    def test_append_event_writes_jsonl(self) -> None:
+        event_log = self._tmp_file("events.jsonl")
+
+        watch_workers.append_event(str(event_log), {"event": "worker_status", "pane_id": "p1"})
+
+        event = json.loads(event_log.read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual(event["event"], "worker_status")
+        self.assertEqual(event["pane_id"], "p1")
+        self.assertIn("timestamp", event)
 
     def test_equal_stack_ratio_yields_thirds_then_halves(self) -> None:
         self.assertAlmostEqual(spawn_worker.equal_stack_ratio(total=3, existing_workers=1), 1 / 3)

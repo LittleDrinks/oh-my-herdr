@@ -3,7 +3,7 @@
 A lightweight Codex skill for visible, reusable orchestration through Herdr panes.
 
 The main agent acts as an orchestrator only: it plans, dispatches workers, watches status,
-collects pane output, triggers reflection, and asks for human confirmation before Git/GitHub
+reads structured handoffs/events, triggers reflection, and asks for human confirmation before Git/GitHub
 actions. Implementation, verification, review, and commit flow are delegated to visible workers.
 
 ## Install
@@ -88,9 +88,10 @@ Codex worker commands unless the user explicitly approves trusting that director
 1. Load `references/plan-execute-verify.yaml`.
 2. Spawn narrow workers from YAML prompt templates.
 3. Watch Herdr worker status changes.
-4. Archive pane output under `agent-runs/<session>/`.
-5. Spawn a reflector worker at flow close to identify harness problems.
-6. Use a committer worker only after explicit human approval.
+4. Read worker handoff YAML and `/tmp/herdr-orchestrator/<session>/events.jsonl`.
+5. Archive pane output only for cold audit, failures, or reflection evidence.
+6. Spawn a reflector worker at flow close to identify harness problems.
+7. Use a committer worker only after explicit human approval.
 
 ## Worker Watching
 
@@ -133,30 +134,39 @@ scripts/spawn_worker.py --orchestrator-pane w123-1 --pane-file "$PANES" \
 
 ## Collection Metadata
 
+Collector output is cold audit, not the normal handoff path. The hot path is the worker handoff YAML plus
+structured events written by `watch_workers.py` and `progress.py`. Use `watch_workers.py --event-session <name>
+--no-archive` when you want structured events without transcript collection.
+
 `scripts/collect_worker.py` writes `.final.txt`, `.final.ansi`, `.run.json`, and `.result.json` artifacts by
 default. Use `--collection-kind snapshot` for interim captures. Final collection validates that the captured
 transcript contains a standalone line exactly matching `--expected-done-line`, or `DONE <role>` when `--role`
 is provided, and records `expected_done_line`, `done_line_seen`, `completion_kind`, `completion_status`, and
 `observed_final_line` for diagnostics.
 
-The collector also records `git status` postflight metadata for the worker cwd passed via `--worktree`; when
-archiving from a `spawn_worker.py --pane-file`, `watch_workers.py` forwards the recorded `cwd`. If no worker
-cwd is available, postflight metadata is marked unavailable instead of using the orchestrator's current
-directory. Add `--allowed-path <path-or-glob>` to flag dirty files outside the worker's approved scope, or
+The collector also records compact handoff metadata when `--handoff-path` is provided and `git status`
+postflight metadata for the worker cwd passed via `--worktree`; when archiving from a
+`spawn_worker.py --pane-file`, `watch_workers.py` forwards the recorded `cwd` and handoff path. If no worker cwd
+is available, postflight metadata is marked unavailable instead of using the orchestrator's current directory.
+Add `--allowed-path <path-or-glob>` to flag dirty files outside the worker's approved scope, or
 `--no-postflight-git` when skipping git status capture.
 
 ## Issue Delivery Progress
 
 `scripts/progress.py` validates a worker's proposed next step against
-`references/issue-delivery-loop.yaml`. Workers do not choose arbitrary graph edges; they produce a handoff file
-and a single `next_worker_type`, then the orchestrator validates the transition.
+`references/issue-delivery-loop.yaml`. Workers do not choose arbitrary graph edges; they produce a YAML handoff
+file containing a single `next_worker_type`, then the orchestrator validates the transition.
 
 ```bash
 scripts/progress.py \
   --current plan \
-  --next implement \
-  --handoff /tmp/herdr-orchestrator/my-run/plan-handoff.md
+  --handoff /tmp/herdr-orchestrator/my-run/plan-handoff.yaml \
+  --session my-run
 ```
+
+`--next implement` remains available for compatibility, but new worker prompts should put the route in the
+handoff file. `--session` writes a compact progress event to
+`/tmp/herdr-orchestrator/<session>/events.jsonl`.
 
 The default loop is:
 
@@ -180,9 +190,9 @@ scripts/watch_workers.py \
   --pane-file /tmp/herdr-orchestrator/my-run.panes.jsonl \
   --use-herdr-wait \
   --once \
-  --archive-session my-run \
+  --event-session my-run \
+  --no-archive \
   --progress \
   --current-worker-type plan \
-  --next-worker-type implement \
-  --handoff-path /tmp/herdr-orchestrator/my-run/plan-handoff.md
+  --handoff-path /tmp/herdr-orchestrator/my-run/plan-handoff.yaml
 ```

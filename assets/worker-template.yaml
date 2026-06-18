@@ -15,7 +15,8 @@ task_steps:
   - "Make the smallest change that satisfies the goal."
   - "Run the allowed check if feasible."
   - "If this is a researcher, verifier, or reviewer role, keep the task read-only and report any command that would require write access instead of running it."
-  - "Write a concise handoff document when suggesting a next worker. The orchestrator only needs next_worker_type and handoff_path."
+  - "Write a concise YAML handoff document when suggesting a next worker. Put it under /tmp/herdr-orchestrator when no task-specific path is provided."
+  - "The handoff must include next_worker_type, status, summary, evidence, changed_files, and blockers. Keep summary to one sentence."
   - "Report any skipped check with the reason."
 required_report_sections:
   - "Changed files"
@@ -26,4 +27,13 @@ required_report_sections:
   - "Suggested next step"
   - "next_worker_type"
   - "handoff_path"
+handoff_example: |
+  next_worker_type: verify
+  status: pass
+  summary: "One sentence describing what is ready for the next worker."
+  evidence:
+    - "command or artifact path"
+  changed_files:
+    - "relative/path"
+  blockers: []
 required_final_line: "DONE {{role}}"

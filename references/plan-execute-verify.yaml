@@ -9,7 +9,7 @@ purpose: >
 
 principles:
   - visible_panes: "Workers run in herdr panes the user can inspect."
-  - strict_orchestrator: "The orchestrator reads, plans, dispatches, collects, and reports."
+  - strict_orchestrator: "The orchestrator reads, plans, dispatches, watches structured events, and reports."
   - role_separation: "Implementation, verification, review, and commit flow are separate roles."
   - small_batches: "Each worker gets one narrow task with explicit allowed files and final DONE line."
   - human_gates: "Commits, pushes, PRs, merges, issue closure, and risky frontend submission require user confirmation."
@@ -23,7 +23,8 @@ roles:
       - inspect_git_status_and_diff
       - spawn_herdr_workers
       - watch_worker_status
-      - collect_worker_output
+      - read_worker_handoffs
+      - read_structured_events
       - compare_worker_reports
       - summarize_status
       - request_user_confirmation
@@ -110,6 +111,7 @@ phases:
       - report skipped checks with reasons
       - finish with standalone DONE role line
     outputs:
+      - handoff_yaml
       - worker_report
       - changed_files_if_any
       - checks_run
@@ -145,27 +147,31 @@ phases:
 
   - id: collect
     owner: orchestrator
-    goal: "Preserve enough worker output to audit the handoff."
+    goal: "Preserve enough worker output to audit failures without using transcript as the hot handoff."
     actions:
-      - run scripts/collect_worker.py for relevant panes
-      - validate expected_done_line, done_line_seen, completion_kind, and completion_status in run metadata
-      - distinguish final collection from interim snapshots with collection_kind
+      - read worker handoff YAML and /tmp/herdr-orchestrator/<session>/events.jsonl first
+      - run scripts/collect_worker.py only for failures, cold audit, or explicit reflection evidence
+      - when collecting, validate expected_done_line, done_line_seen, completion_kind, and completion_status in run metadata
+      - when collecting, distinguish final collection from interim snapshots with collection_kind
       - capture postflight git dirty-state metadata and scope validation where applicable
       - inspect current git status and diff
       - ensure generated logs remain ignored or local
     outputs:
+      - structured_events_jsonl
+      - handoff_summaries
       - collected_artifacts
       - per_worker_result_json
       - completion_statuses
       - final_diff_scope
     gate:
-      pass_when: "orchestrator can explain what changed and why"
+      pass_when: "orchestrator can explain what changed and why without reading full transcript in the success path"
 
   - id: reflect
     owner: reflector
-    goal: "Review archived worker panes and identify harness/orchestration failures."
+    goal: "Review structured events first, then archived worker panes only when needed, to identify harness/orchestration failures."
     actions:
-      - read collected worker final text and run metadata
+      - read /tmp/herdr-orchestrator/<session>/events.jsonl and handoff summaries first
+      - read collected worker final text only when events/results are insufficient
       - inspect whether spawning, prompt delivery, status detection, notification, and collection worked
       - identify prompt contract or role-boundary failures
       - recommend harness, script, or workflow fixes
