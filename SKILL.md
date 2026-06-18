@@ -26,6 +26,8 @@ state machine. Keep project-specific commands in worker prompts so this skill re
 ## Workflow
 
 1. Load `references/plan-execute-verify.yaml` for phase order, role boundaries, gates, and stop conditions.
+   For issue delivery loops, also load `references/issue-delivery-loop.yaml` and validate worker handoffs with
+   `scripts/progress.py` before spawning the next worker.
 2. Read the request, repo instructions, issue context, and current git state.
 3. Decide the smallest independent worker tasks: research, implementation, verification, review, or commit flow.
 4. For independent tasks, spawn every worker first with `scripts/spawn_worker.py`; do not wait after each spawn.
@@ -34,9 +36,33 @@ state machine. Keep project-specific commands in worker prompts so this skill re
 6. Start one `scripts/watch_workers.py` process over all known worker panes and stop manually polling workers.
    Prefer a long blocking wait over repeated short waits; the watcher is the token-saving mechanism.
 7. Collect worker outputs with `scripts/collect_worker.py` when useful for auditability.
-8. At flow close, run `scripts/reflect_flow.py` to spawn a reflector worker over archived pane output.
-9. Reconcile disagreements, request follow-up workers when needed, and report decision-ready status to the user.
-10. Only after explicit approval, delegate Git/GitHub mechanics to a committer worker using `assets/committer-template.yaml`.
+8. For issue delivery loops, accept only worker handoffs with two routing fields: `next_worker_type` and
+   `handoff_path`. Invalid transitions block rather than continuing.
+9. At flow close, run `scripts/reflect_flow.py` to spawn a reflector worker over archived pane output.
+10. Reconcile disagreements, request follow-up workers when needed, and report decision-ready status to the user.
+11. Only after explicit approval, delegate Git/GitHub mechanics to a committer worker using `assets/committer-template.yaml`.
+
+### Issue Delivery Loop
+
+Use the constrained loop for product issue delivery:
+
+```text
+plan -> implement -> verify* -> ci -> pr
+  ^          |         |       |     |
+  +----------+---------+-------+-----+
+                         \
+                          -> ready_for_human_review
+```
+
+- `verify*` means checklist-item verification workers may run in parallel, default max concurrency 3.
+- Verify failures, CI failures, and PR review conversations route back to `plan`.
+- Code-level rebuttals may be handled by workers. Product-direction disputes must route to `block` and stop.
+- Human acceptance is not a loop node. `ready_for_human_review` is terminal.
+- Workers advance only by writing a handoff document and proposing `next_worker_type`; validate it with:
+
+```bash
+scripts/progress.py --current <worker-type> --next <next-worker-type> --handoff <handoff.md>
+```
 
 ## Worker Layout
 
@@ -109,7 +135,9 @@ Use `--wait-started <seconds>` when you want the launch JSON to include a startu
 after `pane run`. A reliable positive startup signal is: the pane exists, `agent` is detected, an
 `agent_session` is present, and `agent_status` is a known lifecycle state such as `working`. Treat a pane
 with `agent_status: unknown` plus CLI error text in recent output as a launch failure or unsupported
-command shape, even if the pane exists.
+command shape, even if the pane exists. By default, `--wait-started` closes the failed pane, removes its
+saved layout entry, and exits nonzero. Pass `--allow-startup-failure` only for diagnostics where keeping a
+non-agent pane is intentional.
 
 ### Kimi Direct Commands
 

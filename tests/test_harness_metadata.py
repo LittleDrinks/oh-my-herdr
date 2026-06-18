@@ -86,6 +86,22 @@ class HarnessMetadataTests(unittest.TestCase):
         self.assertEqual(result["completion_kind"], "missing_expected_done_line")
         self.assertEqual(result["observed_final_line"], "DONE other")
 
+    def test_completion_accepts_terminal_wrapped_done_line(self) -> None:
+        text = "Report\nDONE progress-smoke-\n  plan\n"
+
+        result = collect_worker.completion_result(text, "DONE progress-smoke-plan")
+
+        self.assertTrue(result["done_line_seen"])
+        self.assertEqual(result["completion_status"], "complete")
+
+    def test_completion_does_not_accept_done_substring_in_instruction(self) -> None:
+        text = "Finish with exactly: DONE progress-smoke-\n  plan\nActual report\n"
+
+        result = collect_worker.completion_result(text, "DONE progress-smoke-plan")
+
+        self.assertFalse(result["done_line_seen"])
+        self.assertEqual(result["completion_status"], "incomplete")
+
     def test_snapshot_completion_is_not_final(self) -> None:
         text = "Progress report\nstill running\n"
 
@@ -183,6 +199,7 @@ class HarnessMetadataTests(unittest.TestCase):
             str(pane_file),
             {
                 "worker": "verify-docs",
+                "worker_type": "verify",
                 "pane_id": "w1-2",
                 "orchestrator_pane": "w1-1",
                 "cwd": "/repo",
@@ -190,14 +207,66 @@ class HarnessMetadataTests(unittest.TestCase):
                 "approval": "never",
                 "prompt_delivery": "initial-argument",
                 "expected_done_line": "DONE verifier",
+                "next_worker_type": "ci",
+                "handoff_path": "/tmp/verify.md",
             },
         )
 
         record = json.loads(pane_file.read_text(encoding="utf-8"))
 
         self.assertEqual(record["expected_done_line"], "DONE verifier")
+        self.assertEqual(record["worker_type"], "verify")
+        self.assertEqual(record["next_worker_type"], "ci")
+        self.assertEqual(record["handoff_path"], "/tmp/verify.md")
         self.assertEqual(record["sandbox"], "read-only")
         self.assertEqual(record["cwd"], "/repo")
+
+    def test_progress_note_uses_pane_metadata(self) -> None:
+        args = SimpleNamespace(
+            progress=True,
+            current_worker_type=None,
+            next_worker_type=None,
+            handoff_path=None,
+            machine=None,
+        )
+        with patch.object(
+            watch_workers,
+            "progress_check",
+            return_value={
+                "status": "accepted",
+                "current": "plan",
+                "next_worker_type": "implement",
+                "handoff_path": "/tmp/handoff.md",
+                "exit_code": 0,
+            },
+        ) as fake_progress:
+            note = watch_workers.progress_note(
+                args,
+                "p1",
+                {
+                    "p1": {
+                        "worker_type": "plan",
+                        "next_worker_type": "implement",
+                        "handoff_path": "/tmp/handoff.md",
+                    }
+                },
+            )
+
+        self.assertIn("Progress accepted: plan->implement", note)
+        fake_progress.assert_called_once_with("plan", "implement", "/tmp/handoff.md", None)
+
+    def test_progress_note_blocks_when_missing_handoff(self) -> None:
+        args = SimpleNamespace(
+            progress=True,
+            current_worker_type="plan",
+            next_worker_type="implement",
+            handoff_path=None,
+            machine=None,
+        )
+
+        note = watch_workers.progress_note(args, "p1", {})
+
+        self.assertIn("Progress blocked: missing handoff path", note)
 
     def test_equal_stack_ratio_yields_thirds_then_halves(self) -> None:
         self.assertAlmostEqual(spawn_worker.equal_stack_ratio(total=3, existing_workers=1), 1 / 3)
@@ -206,6 +275,40 @@ class HarnessMetadataTests(unittest.TestCase):
     def test_equal_stack_ratio_rejects_finished_batch(self) -> None:
         with self.assertRaises(ValueError):
             spawn_worker.equal_stack_ratio(total=3, existing_workers=3)
+
+    def test_remove_worker_from_layout_deletes_empty_layout(self) -> None:
+        orchestrator = "test-orchestrator"
+        with patch.object(spawn_worker, "STATE_DIR", Path(tempfile.mkdtemp(prefix="layout-state-"))):
+            spawn_worker.save_layout(
+                orchestrator,
+                {
+                    "right_column_anchor": "p2",
+                    "last_worker": "p2",
+                    "workers": ["p2"],
+                },
+            )
+
+            spawn_worker.remove_worker_from_layout(orchestrator, "p2")
+
+            self.assertFalse(spawn_worker.state_path(orchestrator).exists())
+
+    def test_remove_worker_from_layout_updates_last_worker(self) -> None:
+        orchestrator = "test-orchestrator"
+        with patch.object(spawn_worker, "STATE_DIR", Path(tempfile.mkdtemp(prefix="layout-state-"))):
+            spawn_worker.save_layout(
+                orchestrator,
+                {
+                    "right_column_anchor": "p2",
+                    "last_worker": "p3",
+                    "workers": ["p2", "p3"],
+                },
+            )
+
+            spawn_worker.remove_worker_from_layout(orchestrator, "p3")
+
+            layout = json.loads(spawn_worker.state_path(orchestrator).read_text(encoding="utf-8"))
+            self.assertEqual(layout["workers"], ["p2"])
+            self.assertEqual(layout["last_worker"], "p2")
 
     def test_close_panes_after_batch_closes_descending_ids(self) -> None:
         closed = []

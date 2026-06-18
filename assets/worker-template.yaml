@@ -15,6 +15,7 @@ task_steps:
   - "Make the smallest change that satisfies the goal."
   - "Run the allowed check if feasible."
   - "If this is a researcher, verifier, or reviewer role, keep the task read-only and report any command that would require write access instead of running it."
+  - "Write a concise handoff document when suggesting a next worker. The orchestrator only needs next_worker_type and handoff_path."
   - "Report any skipped check with the reason."
 required_report_sections:
   - "Changed files"
@@ -23,4 +24,6 @@ required_report_sections:
   - "Blockers"
   - "Risks"
   - "Suggested next step"
+  - "next_worker_type"
+  - "handoff_path"
 required_final_line: "DONE {{role}}"

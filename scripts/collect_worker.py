@@ -46,7 +46,27 @@ def last_nonempty_line(text: str) -> str | None:
 
 
 def has_standalone_line(text: str, expected: str) -> bool:
-    return any(line.strip() == expected for line in text.splitlines())
+    lines = [line.rstrip() for line in text.splitlines()]
+    if any(line.strip() == expected for line in lines):
+        return True
+
+    expected_parts = expected.split()
+    if len(expected_parts) <= 1:
+        return False
+    expected_words = " ".join(expected_parts)
+    window = len(expected_parts) + 2
+    for index in range(len(lines)):
+        chunk_lines = lines[index : index + window]
+        if not chunk_lines:
+            continue
+        first = chunk_lines[0].strip()
+        if not first.startswith(expected_parts[0]):
+            continue
+        joined = " ".join(part.strip() for part in chunk_lines if part.strip())
+        normalized = " ".join(joined.replace("- ", "-").split())
+        if normalized == expected_words:
+            return True
+    return False
 
 
 def completion_result(text: str, expected_done_line: str | None, collection_kind: str = "final") -> dict:

@@ -191,14 +191,46 @@ def load_layout(orchestrator: str) -> dict:
     return layout
 
 
+def load_layout_raw(orchestrator: str) -> dict:
+    path = state_path(orchestrator)
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text())
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def save_layout(orchestrator: str, layout: dict) -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     state_path(orchestrator).write_text(json.dumps(layout, indent=2) + "\n")
 
 
+def remove_worker_from_layout(orchestrator: str, worker: str) -> None:
+    layout = load_layout_raw(orchestrator)
+    if not layout:
+        return
+    workers = [pane for pane in layout.get("workers", []) if pane != worker]
+    if not workers:
+        state_path(orchestrator).unlink(missing_ok=True)
+        return
+    layout["workers"] = workers
+    if layout.get("right_column_anchor") == worker:
+        layout["right_column_anchor"] = workers[0]
+    if layout.get("last_worker") == worker:
+        layout["last_worker"] = workers[-1]
+    save_layout(orchestrator, layout)
+
+
+def close_pane(pane_id: str) -> None:
+    subprocess.run(["herdr", "pane", "close", pane_id], check=False, text=True, capture_output=True)
+
+
 def append_pane_file(path: str, result: dict) -> None:
     record = {
         "worker": result["worker"],
+        "worker_type": result["worker_type"],
         "pane_id": result["pane_id"],
         "orchestrator_pane": result["orchestrator_pane"],
         "cwd": result["cwd"],
@@ -208,6 +240,10 @@ def append_pane_file(path: str, result: dict) -> None:
         "expected_done_line": result["expected_done_line"],
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
+    if result.get("next_worker_type"):
+        record["next_worker_type"] = result["next_worker_type"]
+    if result.get("handoff_path"):
+        record["handoff_path"] = result["handoff_path"]
     pane_file = Path(path)
     pane_file.parent.mkdir(parents=True, exist_ok=True)
     with pane_file.open("a", encoding="utf-8") as handle:
@@ -309,6 +345,8 @@ def main() -> int:
     parser.add_argument("--thinking", default="medium", help="Codex reasoning effort. Use xhigh for researcher/planner, medium for workers.")
     parser.add_argument("--config", action="append", default=[], help="Extra codex -c key=value config. Repeatable.")
     parser.add_argument("--expected-done-line", help="Expected standalone final line for downstream collection metadata. Defaults to DONE <role> when known.")
+    parser.add_argument("--next-worker-type", help="Expected worker-proposed next type for watcher --progress metadata. Usually omitted until the worker writes its handoff.")
+    parser.add_argument("--handoff-path", help="Expected worker handoff path for watcher --progress metadata. Usually omitted until the worker writes its handoff.")
     parser.add_argument("--inject-prompt", action="store_true", help="Diagnostic mode: start the worker first, then send the prompt into the TUI with herdr send-text.")
     parser.add_argument("--launch-delay", type=float, default=3.0, help="Diagnostic injection mode only: seconds to wait before sending the prompt.")
     parser.add_argument("--submit-keys", type=submit_keys, default=default_submit_keys(), help="Diagnostic injection mode only: key sequence used to submit the prompt after send-text. Default: C-m. Quote space-separated multi-key sequences.")
@@ -320,6 +358,7 @@ def main() -> int:
     parser.add_argument("--reset-layout-state", action="store_true", help="Clear saved layout state for this orchestrator pane before spawning or printing layout state.")
     parser.add_argument("--print-layout-state", action="store_true", help="Print saved layout state for the orchestrator pane and exit without creating a worker.")
     parser.add_argument("--wait-started", type=float, default=0.0, help="Poll the worker pane for up to N seconds after launch and include a startup snapshot in the output JSON.")
+    parser.add_argument("--allow-startup-failure", action="store_true", help="With --wait-started, return launch JSON even if the pane does not become a detected agent. Default is to close the pane and fail.")
     parser.add_argument("--startup-interval", type=float, default=0.5, help="Polling interval for --wait-started. Default: 0.5.")
     parser.add_argument("--startup-lines", type=int, default=80, help="Recent unwrapped output lines to include with --wait-started. Default: 80.")
     parser.add_argument("--pane-file", help="Append launched pane metadata as JSONL. Useful for spawning several workers, then watching all panes together.")
@@ -394,18 +433,31 @@ def main() -> int:
 
     result = {
         "worker": args.name,
+        "worker_type": role,
         "pane_id": worker,
         "orchestrator_pane": orchestrator,
         "cwd": args.cwd,
         "sandbox": args.sandbox,
         "approval": args.approval,
         "expected_done_line": expected_done_line,
+        "next_worker_type": args.next_worker_type,
+        "handoff_path": args.handoff_path,
         "prompt_delivery": "inject" if args.inject_prompt else "initial-argument",
         "submit_keys": args.submit_keys if args.inject_prompt and not args.no_submit else None,
         "layout": layout,
     }
     if args.wait_started > 0:
         result["startup"] = startup_snapshot(worker, args.wait_started, args.startup_interval, args.startup_lines)
+        if not result["startup"]["started"] and not args.allow_startup_failure:
+            close_pane(worker)
+            remove_worker_from_layout(orchestrator, worker)
+            print(json.dumps(result, indent=2))
+            print(
+                "spawn_worker.py: worker pane did not become a detected agent; "
+                "closed pane and removed layout state. Pass --allow-startup-failure for diagnostics.",
+                file=sys.stderr,
+            )
+            return 2
     if args.pane_file:
         append_pane_file(args.pane_file, result)
 

@@ -73,7 +73,9 @@ starts first in auto permission mode and receives the prompt afterward. Use `kim
 Pass `--wait-started <seconds>` to `scripts/spawn_worker.py` to include a Herdr startup snapshot in the
 launch JSON. Consider the worker started when the pane exists, `agent` is detected, `agent_session` is
 populated, and `agent_status` is known, usually `working`. If the pane exists but `agent_status` remains
-`unknown` and recent output shows a CLI error, treat the launch as failed.
+`unknown` and recent output shows a CLI error, treat the launch as failed. By default, `--wait-started`
+closes the failed pane, removes its saved layout entry, and exits nonzero. Pass `--allow-startup-failure`
+only for diagnostics where keeping a non-agent pane is intentional.
 
 ## Codex Trust Prompt Workaround
 
@@ -142,3 +144,45 @@ archiving from a `spawn_worker.py --pane-file`, `watch_workers.py` forwards the 
 cwd is available, postflight metadata is marked unavailable instead of using the orchestrator's current
 directory. Add `--allowed-path <path-or-glob>` to flag dirty files outside the worker's approved scope, or
 `--no-postflight-git` when skipping git status capture.
+
+## Issue Delivery Progress
+
+`scripts/progress.py` validates a worker's proposed next step against
+`references/issue-delivery-loop.yaml`. Workers do not choose arbitrary graph edges; they produce a handoff file
+and a single `next_worker_type`, then the orchestrator validates the transition.
+
+```bash
+scripts/progress.py \
+  --current plan \
+  --next implement \
+  --handoff /tmp/herdr-orchestrator/my-run/plan-handoff.md
+```
+
+The default loop is:
+
+```text
+plan -> implement -> verify* -> ci -> pr
+  ^          |         |       |     |
+  +----------+---------+-------+-----+
+                         \
+                          -> ready_for_human_review
+```
+
+Verify workers may run in parallel; the default max concurrency is 3. Verify failures, CI failures, and PR review
+conversations return to `plan` for fix/rebuttal/scope decisions. Product-direction disputes should return
+`block` and stop the loop.
+
+Watcher integration can validate progress as soon as a worker pane leaves `working`:
+
+```bash
+scripts/watch_workers.py \
+  --orchestrator-pane p_1 \
+  --pane-file /tmp/herdr-orchestrator/my-run.panes.jsonl \
+  --use-herdr-wait \
+  --once \
+  --archive-session my-run \
+  --progress \
+  --current-worker-type plan \
+  --next-worker-type implement \
+  --handoff-path /tmp/herdr-orchestrator/my-run/plan-handoff.md
+```

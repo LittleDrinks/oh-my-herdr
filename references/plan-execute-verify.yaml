@@ -4,6 +4,8 @@ purpose: >
   Lightweight, reusable workflow for visible herdr-based agent delegation.
   Keep the main agent as an orchestrator and move implementation, validation,
   review, and GitHub/commit work into explicit worker roles.
+  For issue delivery, combine this with issue-delivery-loop.yaml and progress.py
+  so worker handoffs are validated before the next worker starts.
 
 principles:
   - visible_panes: "Workers run in herdr panes the user can inspect."

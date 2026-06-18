@@ -128,6 +128,70 @@ def collect_worker(
     return result.stdout.strip()
 
 
+def progress_check(
+    current: str,
+    next_worker_type: str,
+    handoff_path: str,
+    machine: str | None,
+) -> dict:
+    script = Path(__file__).with_name("progress.py")
+    command = [
+        sys.executable,
+        str(script),
+        "--current",
+        current,
+        "--next",
+        next_worker_type,
+        "--handoff",
+        handoff_path,
+    ]
+    if machine:
+        command.extend(["--machine", machine])
+    result = subprocess.run(command, text=True, capture_output=True, check=False)
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        payload = {
+            "status": "blocked",
+            "current": current,
+            "next_worker_type": next_worker_type,
+            "handoff_path": handoff_path,
+            "reason": result.stderr.strip() or result.stdout.strip() or "progress.py produced invalid JSON",
+        }
+    payload["exit_code"] = result.returncode
+    return payload
+
+
+def progress_note(args: argparse.Namespace, pane_id: str, pane_metadata: dict[str, dict]) -> str:
+    if not getattr(args, "progress", False):
+        return ""
+    metadata = pane_metadata.get(pane_id, {})
+    current = getattr(args, "current_worker_type", None)
+    if not current and isinstance(metadata.get("worker_type"), str):
+        current = metadata["worker_type"]
+    next_worker_type = getattr(args, "next_worker_type", None)
+    handoff_path = getattr(args, "handoff_path", None)
+    if not next_worker_type and isinstance(metadata.get("next_worker_type"), str):
+        next_worker_type = metadata["next_worker_type"]
+    if not handoff_path and isinstance(metadata.get("handoff_path"), str):
+        handoff_path = metadata["handoff_path"]
+    missing = []
+    if not current:
+        missing.append("current worker type")
+    if not next_worker_type:
+        missing.append("next worker type")
+    if not handoff_path:
+        missing.append("handoff path")
+    if missing:
+        return f" Progress blocked: missing {', '.join(missing)}."
+    payload = progress_check(current, next_worker_type, handoff_path, getattr(args, "machine", None))
+    status = payload.get("status", "blocked")
+    if status == "accepted":
+        return f" Progress accepted: {current}->{next_worker_type} via {handoff_path}."
+    reason = payload.get("reason") or "unknown reason"
+    return f" Progress blocked: {current}->{next_worker_type}: {reason}."
+
+
 def pane_sort_key(pane_id: str) -> tuple[str, int, str]:
     prefix, sep, suffix = pane_id.rpartition("-")
     if sep and suffix.isdigit():
@@ -148,7 +212,7 @@ def close_panes_after_batch(pane_ids: list[str]) -> list[str]:
 
 def archive_note(args: argparse.Namespace, pane_id: str, pane_metadata: dict[str, dict]) -> str:
     if not args.archive_session:
-        return ""
+        return progress_note(args, pane_id, pane_metadata)
     metadata = pane_metadata.get(pane_id, {})
     role = metadata.get("worker") if isinstance(metadata.get("worker"), str) else f"worker-{pane_id}"
     expected_done_line = args.expected_done_line
@@ -168,9 +232,10 @@ def archive_note(args: argparse.Namespace, pane_id: str, pane_metadata: dict[str
             args.no_postflight_git,
             args.allowed_path,
         ).splitlines()
-        return f" {collected[-1]}" if collected else ""
+        archive = f" {collected[-1]}" if collected else ""
+        return archive + progress_note(args, pane_id, pane_metadata)
     except Exception as exc:
-        return f" Archive failed: {exc}"
+        return f" Archive failed: {exc}" + progress_note(args, pane_id, pane_metadata)
 
 
 def notify(
@@ -257,6 +322,11 @@ def main() -> int:
     parser.add_argument("--worktree", help="Git worktree for postflight dirty-state capture. Defaults to pane-file cwd metadata; unavailable when neither is set.")
     parser.add_argument("--no-postflight-git", action="store_true", help="Skip postflight git status capture during archival collection.")
     parser.add_argument("--allowed-path", action="append", default=[], help="Allowed changed path or glob for postflight scope validation. Repeatable.")
+    parser.add_argument("--progress", action="store_true", help="After a worker transition, validate a proposed next step with scripts/progress.py.")
+    parser.add_argument("--current-worker-type", help="Current worker type for --progress. Defaults to pane-file worker_type metadata.")
+    parser.add_argument("--next-worker-type", help="Proposed next worker type for --progress.")
+    parser.add_argument("--handoff-path", help="Worker handoff document path for --progress.")
+    parser.add_argument("--machine", help="State machine YAML path for --progress. Defaults to progress.py default.")
     args = parser.parse_args()
 
     if os.environ.get("HERDR_ENV") != "1":
