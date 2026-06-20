@@ -161,9 +161,11 @@ class HarnessMetadataTests(unittest.TestCase):
         self.assertEqual(event["old_status"], "working")
         self.assertEqual(event["status"], "idle")
 
-    def test_wait_any_returns_when_pane_already_idle_at_start(self) -> None:
+    def test_wait_any_waits_for_initial_idle_to_work_then_done(self) -> None:
         snapshots = [
             {"p1": "idle", "p2": "working"},
+            {"p1": "working", "p2": "working"},
+            {"p1": "done", "p2": "working"},
         ]
         output = StringIO()
 
@@ -177,11 +179,35 @@ class HarnessMetadataTests(unittest.TestCase):
 
         event = json.loads(output.getvalue().splitlines()[0])
         self.assertEqual(event["pane_id"], "p1")
-        self.assertIsNone(event["old_status"])
-        self.assertEqual(event["status"], "idle")
+        self.assertEqual(event["old_status"], "working")
+        self.assertEqual(event["status"], "done")
 
-    def test_wait_any_returns_when_pane_missing_at_start(self) -> None:
+    def test_wait_any_ignores_initial_done_until_seen_working(self) -> None:
         snapshots = [
+            {"p1": "done", "p2": "working"},
+            {"p1": "done", "p2": "working"},
+            {"p1": "working", "p2": "working"},
+            {"p1": "done", "p2": "working"},
+        ]
+        output = StringIO()
+
+        def fake_statuses() -> dict[str, str]:
+            return snapshots.pop(0)
+
+        with patch.object(watch_workers, "statuses", fake_statuses), patch.object(
+            watch_workers.time, "sleep", lambda _interval: None
+        ), patch("sys.stdout", output):
+            watch_workers.wait_any(["p1", "p2"], {}, 0.01, None)
+
+        event = json.loads(output.getvalue().splitlines()[0])
+        self.assertEqual(event["pane_id"], "p1")
+        self.assertEqual(event["old_status"], "working")
+        self.assertEqual(event["status"], "done")
+
+    def test_wait_any_waits_for_initial_missing_to_work_then_missing(self) -> None:
+        snapshots = [
+            {"p2": "working"},
+            {"p1": "working", "p2": "working"},
             {"p2": "working"},
         ]
         output = StringIO()
@@ -196,7 +222,7 @@ class HarnessMetadataTests(unittest.TestCase):
 
         event = json.loads(output.getvalue().splitlines()[0])
         self.assertEqual(event["pane_id"], "p1")
-        self.assertIsNone(event["old_status"])
+        self.assertEqual(event["old_status"], "working")
         self.assertEqual(event["status"], "missing")
 
     def _tmp_file(self, name: str) -> Path:

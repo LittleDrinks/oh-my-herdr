@@ -116,18 +116,17 @@ def wait_any(pane_ids: list[str], metadata: dict[str, dict[str, Any]], interval:
     append_event(event_log, {"event": "watch_start", "panes": pane_ids})
     initial = statuses()
     previous = {pane_id: initial.get(pane_id, "missing") for pane_id in wanted}
-    for pane_id in pane_ids:
-        status = previous[pane_id]
-        if status not in WORKING:
-            emit_done(pane_id, metadata, None, status, event_log)
-            return
+    seen_working = {pane_id for pane_id, status in previous.items() if status in WORKING}
     while True:
         time.sleep(interval)
         current = statuses()
         for pane_id in pane_ids:
             status = current.get(pane_id, "missing")
             old_status = previous.get(pane_id, "missing")
-            if old_status not in WORKING or status in WORKING:
+            if status in WORKING:
+                seen_working.add(pane_id)
+                continue
+            if old_status not in WORKING or pane_id not in seen_working:
                 continue
             emit_done(pane_id, metadata, old_status, status, event_log)
             return
