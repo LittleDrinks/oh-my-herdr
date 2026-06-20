@@ -19,7 +19,7 @@ import yaml
 
 
 STATE_DIR = Path("/tmp/herdr-orchestrator")
-DEFAULT_SUBMIT_KEYS = "C-m"
+DEFAULT_SUBMIT_KEYS = "Enter"
 DEFAULT_RIGHT_RATIO = 0.62
 DEFAULT_STACK_RATIO = 0.50
 KIMI_PROMPT_FLAGS = {"-p", "--prompt"}

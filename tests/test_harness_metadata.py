@@ -63,6 +63,40 @@ class HarnessMetadataTests(unittest.TestCase):
 
         self.assertEqual(spawn_worker.build_command(args, "hello"), "kimi -p hello")
 
+    def test_inject_prompt_submits_with_enter_key(self) -> None:
+        calls = []
+
+        def fake_run(args: list[str]):
+            calls.append(args)
+
+        args = [
+            "spawn_worker.py",
+            "--name",
+            "worker",
+            "--command",
+            "kimi",
+            "--prompt",
+            "hello",
+            "--orchestrator-pane",
+            "p1",
+            "--inject-prompt",
+        ]
+
+        with patch.dict("os.environ", {"HERDR_ENV": "1"}), patch("sys.argv", args), patch.object(
+            spawn_worker, "pane_exists", return_value=True, create=True
+        ), patch.object(spawn_worker, "load_layout", return_value={}, create=True), patch.object(
+            spawn_worker, "save_layout", create=True
+        ), patch.object(spawn_worker.time, "sleep", lambda _delay: None), patch.object(
+            spawn_worker, "split_pane", return_value="p2"
+        ), patch.object(
+            spawn_worker, "run", fake_run
+        ), patch(
+            "sys.stdout", StringIO()
+        ):
+            self.assertEqual(spawn_worker.main(), 0)
+
+        self.assertIn(["herdr", "pane", "send-keys", "p2", "Enter"], calls)
+
     def test_pane_list_parser_accepts_supported_json_shapes(self) -> None:
         envelope = watch_workers.parse_pane_list('{"result":{"panes":[{"pane_id":"w1-1"}]}}')
         top_level = watch_workers.parse_pane_list('{"panes":[{"pane_id":"w1-2"}]}')
