@@ -1,0 +1,4 @@
+interface:
+  display_name: "Humanizer-zh"
+  short_description: "Natural Chinese rewriting guide"
+  default_prompt: "Use $humanizer-zh to rewrite this Chinese text naturally while preserving meaning."
