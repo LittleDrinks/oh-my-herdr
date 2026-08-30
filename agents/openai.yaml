@@ -1,4 +1,5 @@
 interface:
-  display_name: "Herdr Orchestrator"
-  short_description: "Lightweight visible worker orchestration"
-  default_prompt: "Use $herdr-orchestrator to coordinate work through herdr workers without editing code directly."
+  display_name: "Oh My Herdr"
+  short_description: "Orchestrate selected CLI agents in Herdr tabs"
+policy:
+  allow_implicit_invocation: false

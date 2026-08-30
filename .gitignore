@@ -1,13 +1,4 @@
+.DS_Store
+.env
 __pycache__/
 *.py[cod]
-agent-runs/
-.env
-.DS_Store
-.agent/
-.codex/
-!.codex/
-!.codex/skills/
-!.codex/skills/humanizer-zh/
-!.codex/skills/humanizer-zh/**
-profiles/profile.md
-profiles/*.local.md
