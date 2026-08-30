@@ -1,8 +1,7 @@
 # Oh My Herdr
 
-一个通过 Herdr tab 调度顶层 CLI agent 的 Codex skill。它使用显式
-profile、mission handoff 和 single-flight wait，同时复用各 CLI 自己的原生
-session。
+一个通过 Herdr tab 调度顶层 CLI agent 的 Codex skill。它使用 mission
+command、显式 profile、原生 session handoff 和 single-flight wait。
 
 ## 安装
 
@@ -31,12 +30,13 @@ $oh-my-herdr
 - 启动时必须明确选择 `codex`、`kimi` 或 `pi` profile。
 - pane ID 只作为 transport handle；原生 CLI session ID 才是持久 handoff。
 - 等待使用单个 `herdr agent wait <pane-id>`，不增加 timeout 或轮询。
-- mission 的后续调整复用同一 pane 和原生 session。
+- mission 通过 `SITREP` 反馈态势，通过 `FRAGO` 调整命令。
+- 同一目的和 end state 的后续调整复用原生 session。
 - 不创建额外的 run ID、transcript store 或隐式导出目录。
 
 ## 文件
 
 - `SKILL.md`：调度协议和不变量。
 - `profiles/`：各 CLI 的启动与已验证故障处理。
-- `references/mission-protocol.md`：`MISSION`、`BACKBRIEF`、`FRAGO` 和
-  `RESULT` 消息形式。
+- `references/mission-protocol.md`：`MISSION`、`BACKBRIEF`、`SITREP`、
+  `FRAGO` 和 `RESULT` 消息形式。
