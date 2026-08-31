@@ -7,3 +7,4 @@ Always start the top-level worker interactively with yolo enabled:
 ## Verified pitfalls
 
 - `Trust this folder?` on first launch -> folder trust is unset -> select `Trust this folder` before the mission -> Kimi says it remembers that folder, so later launches do not ask.
+- `--model k3-256` -> the local config registers `kimi-code/k3-256k`, not `k3-256` -> do not create an alias; use an explicitly configured model or escalate the selection -> verified by Kimi startup and `kimi provider list`.
