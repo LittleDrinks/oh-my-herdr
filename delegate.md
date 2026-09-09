@@ -86,4 +86,3 @@ followups: <不影响本次验收的后续工作，或 none>
 ```
 
 `complete` 对应已达成且有证据的 End state；另外两种状态说明未达成的原因。主 agent 根据具体缺口追问，按 workflow 接入独立审查。
-
