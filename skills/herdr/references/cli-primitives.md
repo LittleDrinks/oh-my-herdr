@@ -16,7 +16,7 @@
 - **启动与等待细节**：
   - `agent start` 要求目标面板处于空闲交互式 shell 前台提示符下，确认代理就绪后才返回。
   - `agent prompt --wait` 从非 `working` 状态提交后，会在 5 秒内确认观察到 `working` 或 `blocked` 活动，默认匹配 `idle`、`done` 或 `blocked` 三种终态。**切勿传 `--until idle`**（后台未聚焦面板完结时可能处于 `done` 或 `blocked`，传 `--until idle` 会漏掉终态死等）。
-  - **60s 重连规避长连接漏推送**：`herdr 0.9.5` 单次长连接 `agent wait` 运行近一小时后偶发漏掉边缘事件，而新发起的 `agent wait` 只要目标已处于终态会在 `0.15s` 内立即返回 `0`；统一使用 `SKILL.md` 中的 `while ! herdr agent wait <name> --timeout 60000` Shell 自愈循环，在工具内部静默重连对账，不唤醒外层大模型。
+  - **60s 重连规避长连接漏推送**：`herdr 0.9.5` 单次长连接 `agent wait` 运行近一小时后偶发漏掉边缘事件，而新发起的 `agent wait` 只要目标已处于终态会在 `0.15s` 内立即返回 `0`；统一使用 `SKILL.md` 中的 `while ! herdr agent wait <name> --timeout 60000 2>/dev/null` Shell 自愈循环（`2>/dev/null` 静默每分钟超时 JSON，保留内层 `agent get >/dev/null` 的真实错误 stderr），在工具内部静默重连对账，不唤醒外层大模型。
 
 ## 2. 状态发现与输出读取
 

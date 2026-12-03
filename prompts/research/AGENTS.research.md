@@ -15,7 +15,7 @@
 - **极简传参，严禁误杀与错传状态**：调用 CLI、框架入口与底层工具时只传任务必需且已核实的参数，**严禁给真实训练、评测、融合、构建命令附加 `timeout <N>` 短超时截断**；调用 `herdr` 等待时**严禁传 `--until idle`**（避免漏掉 `done` / `blocked`），主会话工具层**严禁设置 `NotificationTimeoutSeconds` 或 `schedule` 定时巡检**（大模型一旦被中途唤醒几乎必发无意义进度话术）。
 - **常驻标签页解耦运行**：子会话与长耗时命令一律在独立的 `herdr` 后台标签页（`--cwd "$PWD" --env DISPLAY=none --no-focus`）或集群作业调度器（如 `rjobv3`）中运行，与主会话单次工具调用的生命周期完全解耦。
 - **Shell 内置 60s 自愈长阻塞，零轮询零废话**：
-  - 为规避 `herdr 0.9.5` 长连接偶发漏推送且不唤醒大模型，所有 `herdr` 等待统一采用 `$herdr` 技能规定的**单条后台 Shell 60s 重连自愈循环**（`while ! herdr ... agent wait <name> --timeout 60000; do herdr ... agent get <name> >/dev/null || exit 1; done`），在进程内部静默对账，只在真正到达终态时退出唤醒主会话一次。
+  - 为规避 `herdr 0.9.5` 长连接偶发漏推送且不唤醒大模型，所有 `herdr` 等待统一采用 `$herdr` 技能规定的**单条后台 Shell 60s 重连自愈循环**（`while ! herdr ... agent wait <name> --timeout 60000 2>/dev/null; do herdr ... agent get <name> >/dev/null || exit 1; done`），在进程内部静默对账，只在真正到达终态时退出唤醒主会话一次。
   - 主会话仅在**收到用户消息、子会话进入终态交付结论、正式实验出分、或发生异常停机**四类事件时向用户发言，汇报时同步给出核心准确率与格式健康指标（闭合率、空思考率、长度、熵、KL）。
 - **同任务复用与完结归档**：单任务“实现 ↔ 审查”闭环内固定复用同一个 `implementer` 与同一个 `reviewer` 会话直到 `PASS`（`reviewer` 不跨任务复用）；任务完结关闭临时标签页时，同步执行 `codex archive <session_id>` 归档本次新建的 Codex 会话。
 

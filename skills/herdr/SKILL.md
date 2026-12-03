@@ -38,8 +38,8 @@ prompt=$(cat <<'EOF'
 ...
 EOF
 )
-herdr [--session <s>] agent prompt impl-task "$prompt" --wait --timeout 60000 || {
-  while ! herdr [--session <s>] agent wait impl-task --timeout 60000; do
+herdr [--session <s>] agent prompt impl-task "$prompt" --wait --timeout 60000 2>/dev/null || {
+  while ! herdr [--session <s>] agent wait impl-task --timeout 60000 2>/dev/null; do
     herdr [--session <s>] agent get impl-task >/dev/null || exit 1
   done
 }
@@ -52,7 +52,7 @@ herdr [--session <s>] agent read impl-task --source recent-unwrapped --lines 120
 - 单独等待一个或多个已在跑的子代理时，同样合并为一条自愈阻塞命令（全程只唤醒主代理 1 次）：
   ```bash
   for a in worker-a worker-b; do
-    while ! herdr [--session <s>] agent wait "$a" --timeout 60000; do
+    while ! herdr [--session <s>] agent wait "$a" --timeout 60000 2>/dev/null; do
       herdr [--session <s>] agent get "$a" >/dev/null || exit 1
     done
   done
@@ -69,7 +69,7 @@ herdr [--session <s>] tab create --label eval-run --cwd "$PWD" --env DISPLAY=non
 herdr [--session <s>] pane run <pane-id> "<long-command>; printf '\n__HERDR_EXIT:%d__\n' \$?"
 
 # 3. 单条命令内 60s 重连自愈等待退出标记（每次重连立即扫描最新屏幕缓冲）
-while ! herdr [--session <s>] pane wait-output <pane-id> --match "__HERDR_EXIT:" --timeout 60000; do
+while ! herdr [--session <s>] pane wait-output <pane-id> --match "__HERDR_EXIT:" --timeout 60000 2>/dev/null; do
   herdr [--session <s>] pane read <pane-id> --lines 1 >/dev/null || exit 1
 done
 herdr [--session <s>] pane read <pane-id> --source recent-unwrapped --lines 120

@@ -8,10 +8,10 @@
 
 1. **独立后台标签页**：每个活跃角色独占一个后台 `herdr tab`（`--cwd "$PWD" --env DISPLAY=none --no-focus`），软件开发并行任务按需配合 Git worktree，科研共享盘实验复用仓库主目录。
 2. **单条 Shell 60s 自愈长阻塞，零中间唤醒**：
-   - 多行任务用带引号的 heredoc 拼成单个字符串变量，在同一条后台命令内执行 `agent prompt ... --wait --timeout 60000 || while ! herdr agent wait <worker> --timeout 60000; do herdr agent get <worker> >/dev/null || exit 1; done`。
-   - **严禁传 `--until idle`**，主代理工具层**严禁设置 `NotificationTimeoutSeconds` 或建立 `schedule` 定时轮询**。60s 重连全部在单条后台 Shell 进程内静默完成，既规避 `herdr 0.9.5` 长连接漏事件问题，又保证全程 0 次大模型中间轮次、0 条“继续等待”噪音。
+   - 多行任务用带引号的 heredoc 拼成单个字符串变量，在同一条后台命令内执行 `agent prompt ... --wait --timeout 60000 2>/dev/null || while ! herdr agent wait <worker> --timeout 60000 2>/dev/null; do herdr agent get <worker> >/dev/null || exit 1; done`。
+   - **严禁传 `--until idle`**，主代理工具层**严禁设置 `NotificationTimeoutSeconds` 或建立 `schedule` 定时轮询**。60s 重连与超时静默全部在单条后台 Shell 进程内完成，最终只返回 1 行干净终态 JSON。
 3. **并发等待与结果回收**：
-   - 需要并行等待多个在跑子任务时，在单条 Shell 命令内用 `for a in w1 w2; do while ! herdr agent wait "$a" --timeout 60000; do ...; done; done` 一次性静默等齐。
+   - 需要并行等待多个在跑子任务时，在单条 Shell 命令内用 `for a in w1 w2; do while ! herdr agent wait "$a" --timeout 60000 2>/dev/null; do ...; done; done` 一次性静默等齐。
    - 等待返回后执行 `herdr agent get` 与 `herdr agent read --source recent-unwrapped --lines 120` 核验交付物与证据。
 4. **同任务复用与完结归档**：
    - 同一任务的返工与复审固定复用原 worker 与原 reviewer 会话（用 `FRAGO` 增量下达变更），避免新开会话丢失上下文；开启全新任务或单会话超过 4–5 轮严重膨胀时再换新会话，`reviewer` 绝不跨任务复用。
