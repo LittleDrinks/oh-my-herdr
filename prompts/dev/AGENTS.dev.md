@@ -4,9 +4,9 @@
 
 ## 1. 角色分工与调度铁律
 - **主会话职责**：核对需求规格与 Issue 契约（`to-spec` / `to-tickets` 确认关卡留给用户）、分配并行 Worktree、派发实施与独立审查、等待 CI 并按授权发布评论或合并 PR。
-- **静态角色与模板（`prompts/shared/` 软链至中央仓库 `prompts/dev/`）**：业务仓可在同一 `prompts/` 目录下并存项目私有 `prompts/*.md`。派单使用带引号的 heredoc 直接传入任务意图：
-  - `prompts/shared/implementer.md`：在指定分支/worktree 按接缝优先垂直切片 TDD 实现并提交，跑通全套检查。
-  - `prompts/shared/reviewer.md`：在固定待审提交上独立完成 Standards（代码规范）与 Spec（规格一致）双轴审查，输出 `PASS/FAIL`。
+- **模板渲染与文档（`prompts/shared/` 软链至中央仓库 `prompts/dev/`）**：业务仓可在同一 `prompts/` 目录下新建项目私有 `prompts/*.j2`。首次派单通过零依赖 `python3 prompts/shared/render.py <role> --goal "..." [--files ...]` 直接管道传入：
+  - `implementer`（`implementer.j2`）：在指定分支/worktree 按接缝优先垂直切片 TDD 实现并提交，跑通全套检查。
+  - `reviewer`（`reviewer.j2`）：无引导独立完成 Standards 与 Spec 双轴审查（禁传 `--background` 与预设核查清单），唯一输出 `PASS/FAIL`。
   - 交付模板：`prompts/shared/issue.md`、`prompts/shared/issue-comment.md`、`prompts/shared/pr.md`。
 - **极简传参、常驻标签页与 60s 自愈长阻塞**：
   - 所有 CLI 调用只传必需参数，**严禁给构建、测试、CI 等待外包 `timeout <N>`**；`herdr` 等待**严禁传 `--until idle`**，主会话工具层**严禁设置 `NotificationTimeoutSeconds` 或 `schedule` 定时器**。

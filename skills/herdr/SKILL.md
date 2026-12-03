@@ -32,12 +32,8 @@ herdr [--session <s>] tab create --label impl-task --cwd "$PWD" --env DISPLAY=no
 # 2. 在该面板启动目标 CLI 代理（原生参数放在 -- 之后）
 herdr [--session <s>] agent start impl-task --kind codex --pane <pane-id> -- -m gpt-6.2-sol -c model_reasoning_effort=high
 
-# 3. 用带引号 heredoc 投递任务，并在同一条命令内执行 60s 重连自愈阻塞等待（不传 --until，不设 NotificationTimeoutSeconds）
-prompt=$(cat <<'EOF'
-先读 AGENTS.md 与 prompts/shared/implementer.md。
-...
-EOF
-)
+# 3. 用零依赖 render.py 管道直喂提示词（无 /tmp 临时文件），并在同一条命令内执行 60s 自愈阻塞等待
+prompt=$(python3 prompts/shared/render.py implementer --goal "<任务目标>" --files <file1> <file2>)
 herdr [--session <s>] agent prompt impl-task "$prompt" --wait --timeout 60000 2>/dev/null || {
   while ! herdr [--session <s>] agent wait impl-task --timeout 60000 2>/dev/null; do
     herdr [--session <s>] agent get impl-task >/dev/null || exit 1
