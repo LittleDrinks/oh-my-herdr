@@ -1,34 +1,23 @@
 # Oh My Herdr
 
-我的工作入口：选择 CLI 和 workflow，通过 Herdr 派工、审查、交付。
+个人通用 Agent 终端编排与双轨（科研 / 软件交付）协作工作流仓库，统一放置于 `/root/workspace/central/oh-my-herdr`。
 
-## 使用
+## 目录结构
 
-安装 Herdr、`$herdr` skill 和所选 CLI，在 Herdr 中调用 `$oh-my-herdr`。
+| 路径 | 用途 |
+|---|---|
+| [skills/herdr/SKILL.md](skills/herdr/SKILL.md) | 定制版 `$herdr` 技能：合并 Herdr `0.9.5` 操作原语、Mission Command 委派协议与 CLI profiles，移除短 `--timeout` 反例，统一无超时原生长阻塞等待、常驻标签页解耦运行与 `codex archive` 归档 |
+| [prompts/research/](prompts/research/) | 科研实验工作流：`AGENTS.research.md` + `{analyst,planner,implementer,reviewer,writer}.md` 纯静态角色规范 |
+| [prompts/dev/](prompts/dev/) | 软件工程与 GitHub 交付工作流：`AGENTS.dev.md` + `{implementer,reviewer,issue,issue-comment,pr}.md` 纯静态规范与模板 |
+
+## 原生软链接入（无需安装脚本）
 
 ```bash
-git clone https://github.com/LittleDrinks/oh-my-herdr.git
-mkdir -p "${CODEX_HOME:-$HOME/.codex}/skills"
-cp -a oh-my-herdr "${CODEX_HOME:-$HOME/.codex}/skills/oh-my-herdr"
+# 1. 全局挂载定制版 herdr 技能
+ln -snf /root/workspace/central/oh-my-herdr/skills/herdr ~/.agents/skills/herdr
+
+# 2. 在业务仓库内挂载对应工作流（同级保留业务仓私有 prompts/*.md）与中央目录快捷入口
+mkdir -p <repo>/prompts
+ln -snf /root/workspace/central/oh-my-herdr/prompts/research <repo>/prompts/shared   # 或 prompts/dev
+ln -snf /root/workspace/central <repo>/.central                                      # 加入 .gitignore
 ```
-
-## 维护什么
-
-| 文件 | 用途 |
-| --- | --- |
-| [SKILL.md](SKILL.md) | 选择并加载流程 |
-| [delegate.md](delegate.md) | 放权、任务协议、长等待与交接 |
-| `profiles/` | CLI 启动配置与使用经验 |
-| `workflows/` | 实施、审查、返工与交付顺序 |
-| `template/` | [Issue 正文](template/issue.md)、[Issue 评论](template/issue-comment.md)、[PR 正文](template/pr.md) |
-
-`agents/openai.yaml` 是 skill 的界面配置。`research/` 保存本地研究资料，已加入 Git 忽略。
-
-增加 workflow 时，在 frontmatter 写 `name` 和适用条件 `description`，正文写执行顺序与完成条件。保留一个 `default: true`，用于未匹配的交付任务。汇报写作规则由 [GitHub workflow](workflows/github.md) 维护。
-
-## 参考
-
-- [Understanding mission command · U.S. Army](https://www.army.mil/article/106872/understanding_mission_command)：mission orders 与 disciplined initiative。
-- [Mission Command · Army University Press](https://www.armyupress.army.mil/Journals/NCO-Journal/Archives/2020/May/Mission-Command/)：用指挥意图指导下级自主行动。
-
-模板参考：[case-library #116 第二轮代码导读](https://github.com/LittleDrinks/case-library/issues/116#issuecomment-5554064779)、[#232 交付与实测记录](https://github.com/LittleDrinks/case-library/issues/232)、[PR #243](https://github.com/LittleDrinks/case-library/pull/243)、[PR #240](https://github.com/LittleDrinks/case-library/pull/240)。

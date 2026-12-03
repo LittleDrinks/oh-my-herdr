@@ -1,5 +1,0 @@
-interface:
-  display_name: "Oh My Herdr"
-  short_description: "Orchestrate selected CLI agents in Herdr tabs"
-policy:
-  allow_implicit_invocation: false
